@@ -38,16 +38,24 @@
    §1. 상수 & 전역 상태
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */
 
-/** product_id → INN 표시명 */
+/** product_id → INN 표시명 (UY 제품 + 팀 공통 8개 UUID) */
 const INN_MAP = {
-  SG_hydrine_hydroxyurea_500:  'Hydroxyurea 500mg',
-  SG_gadvoa_gadobutrol_604:    'Gadobutrol 604mg',
-  SG_sereterol_activair:       'Fluticasone / Salmeterol',
-  SG_omethyl_omega3_2g:        'Omega-3 EE 2g',
-  SG_rosumeg_combigel:         'Rosuvastatin + Omega-3',
-  SG_atmeg_combigel:           'Atorvastatin + Omega-3',
-  SG_ciloduo_cilosta_rosuva:   'Cilostazol + Rosuvastatin',
-  SG_gastiin_cr_mosapride:     'Mosapride CR',
+  // UY 전용 제품
+  UY_cilostazol_cr_200:        'Cilostazol CR 200mg SR',
+  UY_ciloduo_cilosta_rosuva:   'Cilostazol + Rosuvastatin',
+  UY_rosumeg_combigel:         'Rosuvastatin + Omega-3',
+  UY_atmeg_combigel:           'Atorvastatin + Omega-3',
+  UY_gastiin_cr_mosapride:     'Mosapride CR',
+  UY_omethyl_omega3_2g:        'Omega-3 EE 2g',
+  // 팀 공통 UUID
+  '014fd4d2-dc66-4fc1-8d4f-59695183387f': 'Fluticasone / Salmeterol',
+  '895f49ae-6ce3-44a3-93bd-bb77e027ba59': 'Gadobutrol 604mg',
+  'bdfc9883-6040-438a-8e7a-df01f1230682': 'Hydroxyurea 500mg',
+  '2504d79b-c2ce-4660-9ea7-5576c8bb755f': 'Rosuvastatin + Omega-3',
+  '859e60f9-8544-43b3-a6a0-f6c7529847eb': 'Atorvastatin + Omega-3',
+  'fcae4399-aa80-4318-ad55-89d6401c10a9': 'Cilostazol + Rosuvastatin',
+  '24738c3b-3a5b-40a9-9e8e-889ec075b453': 'Mosapride CR',
+  'f88b87b8-c0ab-4f6e-ba34-e9330d1d4e18': 'Omega-3 EE 2g',
 };
 
 /**
@@ -59,8 +67,8 @@ const STEP_ORDER = ['db_load', 'analyze', 'refs', 'report'];
 let _pollTimer  = null;   // 파이프라인 폴링 타이머
 let _currentKey = null;   // 현재 선택된 product_key
 
-// P2 3열 시나리오용 원본 데이터
-let _p2ScenarioRaw = { agg: 0, avg: 0, cons: 0, sgd_usd: 0, sgd_krw: 0 };
+// P2 3열 시나리오용 원본 데이터 (UYU 환율 포함)
+let _p2ScenarioRaw = { agg: 0, avg: 0, cons: 0, uyu_usd: 0, usd_krw: 0, sgd_usd: 0, sgd_krw: 0 };
 
 // P2 컬럼별 커스텀 옵션 데이터
 let _p2ColData = {
@@ -717,13 +725,14 @@ function recalcP2Col(col) {
   }
   price = Math.max(0, price);
 
-  const usd = _p2ScenarioRaw.sgd_usd > 0 ? (price / _p2ScenarioRaw.sgd_usd).toFixed(2) : '—';
-  const krw = _p2ScenarioRaw.sgd_krw > 0 ? Math.round(price * _p2ScenarioRaw.sgd_krw).toLocaleString('ko-KR') : '—';
+  // UYU 환산 표시 (1 USD = N UYU)
+  const uyuRate = _p2ScenarioRaw.uyu_usd > 0 ? (1 / _p2ScenarioRaw.uyu_usd) : 0;
+  const uyu = uyuRate > 0 ? Math.round(price * uyuRate).toLocaleString('ko-KR') : '—';
 
   const priceEl = document.getElementById('p2c-price-' + col);
   const subEl   = document.getElementById('p2c-sub-' + col);
   if (priceEl) priceEl.textContent = price.toFixed(2);
-  if (subEl)   subEl.textContent   = `${usd} USD · ${krw} KRW`;
+  if (subEl)   subEl.textContent   = `${uyu} UYU`;
 }
 
 /* P2 컬럼 커스텀 옵션 렌더링 */
@@ -2177,6 +2186,92 @@ async function loadAhpPartners() {
     .bindPopup('<b>몬테비데오</b><br>우루과이 수도 · 주요 약국 집중')
     .openPopup();
 })();
+
+/* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   §13-b. 팀 표준 UI 함수
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */
+
+/** 신약 직접 분석 폼 토글 */
+function toggleCustomForm() {
+  const wrap = document.getElementById('custom-form-wrap');
+  if (!wrap) return;
+  wrap.style.display = wrap.style.display === 'none' ? 'block' : 'none';
+}
+
+/** 보고서 사이드바 열기/닫기 */
+let _sidebarOpen = false;
+function toggleReportSidebar() {
+  const sidebar = document.getElementById('report-sidebar');
+  const fab     = document.getElementById('btn-report-fab');
+  if (!sidebar) return;
+  _sidebarOpen = !_sidebarOpen;
+  sidebar.classList.toggle('open', _sidebarOpen);
+  if (fab) fab.textContent = _sidebarOpen ? '보고서 탭 ✕' : '보고서 탭';
+}
+
+/** 기업 평가 기준 전체 해제 */
+function clearAllCriteria() {
+  document.querySelectorAll('.p3-cb').forEach(cb => { cb.checked = false; });
+}
+
+/** 최종 보고서 다운로드 (3공정 완료 후 활성화) */
+function downloadFinalReport() {
+  const pdfName = window._lastFinalPdf;
+  if (pdfName) {
+    window.open(`/api/report/download/${pdfName}`, '_blank');
+  }
+}
+
+/**
+ * Top 10 리스트 렌더링 (팀 표준 양식)
+ * @param {Array} items  — { rank, company_name, psi_score?, pitch_strategy? }
+ */
+function renderTop10List(items) {
+  const el = document.getElementById('top10-list');
+  if (!el) return;
+  if (!items || items.length === 0) {
+    el.innerHTML = '<div class="top10-empty">결과가 없습니다.</div>';
+    return;
+  }
+  el.innerHTML = items.map(it => `
+    <div class="top10-item" onclick="openBuyerModal(${JSON.stringify(it).replace(/"/g, '&quot;')})">
+      <span class="top10-rank">${it.rank}</span>
+      <span class="top10-name">${_escHtml(it.company_name || it.name || '')}</span>
+      ${it.psi_score != null ? `<span class="top10-score">PSI ${Number(it.psi_score).toFixed(3)}</span>` : ''}
+    </div>`).join('');
+}
+
+/** P3 완료 후 Top 10 갱신 (AHP + CPHI 통합) */
+function _updateTop10FromP3Result(data) {
+  const items = [];
+  // AHP 파트너 (인도네시아 수출 파트너)
+  if (data.ahp_partners && data.ahp_partners.length) {
+    data.ahp_partners.forEach((p, i) => items.push({
+      rank: i + 1,
+      company_name: p.company_name,
+      psi_score: p.psi_score,
+      pitch_strategy: p.pitch_strategy,
+      email: p.email,
+      phone: p.phone,
+      notes: p.notes,
+    }));
+  }
+  // CPHI 바이어 (글로벌 파트너)
+  if (data.buyers && data.buyers.length && items.length < 10) {
+    data.buyers.forEach((b, i) => items.push({
+      rank: items.length + 1,
+      company_name: b.company_name || b.name,
+      notes: b.summary || '',
+    }));
+  }
+  renderTop10List(items);
+  // 다운로드 버튼 표시
+  const dlBtn = document.getElementById('p3-dl-btn');
+  if (dlBtn) dlBtn.style.display = 'inline-block';
+  // 최종 보고서 버튼 활성화
+  const finalBtn = document.getElementById('btn-final-report');
+  if (finalBtn) finalBtn.disabled = false;
+}
 
 /* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
    §14. 초기화

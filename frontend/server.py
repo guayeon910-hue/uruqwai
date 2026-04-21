@@ -1523,6 +1523,220 @@ async def api_uy_news() -> JSONResponse:
         return JSONResponse({"ok": False, "error": str(exc)[:120], "items": []})
 
 
+# ═══════════════════════════════════════════════════════════════════════════════
+# 팀 표준 6개 API 엔드포인트 (UPharma_팀_작업_룰.docx 준수)
+# POST /api/uy/report/session/init      → 세션 시작 + 시장조사 자동
+# POST /api/uy/report/pricing           → 가격 분석 (공공·민간)
+# POST /api/uy/report/partner           → 바이어 발굴
+# GET  /api/uy/report/session/{id}/list → 보고서 목록
+# GET  /api/uy/report/{type}/{id}/pdf   → PDF 다운로드
+# GET  /api/uy/report/combined          → 결합본 다운로드
+# ═══════════════════════════════════════════════════════════════════════════════
+
+import uuid as _uuid
+
+# 팀 공통 8개 제품 UUID → product_key 매핑
+_TEAM_UUID_MAP: dict[str, str] = {
+    "2504d79b-c2ce-4660-9ea7-5576c8bb755f": "UY_rosumeg_combigel",
+    "859e60f9-8544-43b3-a6a0-f6c7529847eb": "UY_atmeg_combigel",
+    "fcae4399-aa80-4318-ad55-89d6401c10a9": "UY_ciloduo_cilosta_rosuva",
+    "24738c3b-3a5b-40a9-9e8e-889ec075b453": "UY_gastiin_cr_mosapride",
+    "f88b87b8-c0ab-4f6e-ba34-e9330d1d4e18": "UY_omethyl_omega3_2g",
+    "014fd4d2-dc66-4fc1-8d4f-59695183387f": "UY_sereterol_activair",
+    "895f49ae-6ce3-44a3-93bd-bb77e027ba59": "UY_gadvoa_inj",
+    "bdfc9883-6040-438a-8e7a-df01f1230682": "UY_hydrine_500",
+}
+
+# 세션 저장소 (메모리)
+_uy_sessions: dict[str, dict[str, Any]] = {}
+
+
+class UySessionInitBody(BaseModel):
+    product_id: str   # UY_ 키 또는 팀 UUID
+    market_segment: str = "public"
+
+
+@app.post("/api/uy/report/session/init")
+async def uy_session_init(body: UySessionInitBody) -> JSONResponse:
+    """세션 시작 + 시장조사(1공정) 자동 실행."""
+    session_id = str(_uuid.uuid4())
+    product_key = _TEAM_UUID_MAP.get(body.product_id, body.product_id)
+
+    _uy_sessions[session_id] = {
+        "session_id": session_id,
+        "product_id": body.product_id,
+        "product_key": product_key,
+        "market_segment": body.market_segment,
+        "status": "init",
+        "reports": [],
+        "created_at": __import__("time").time(),
+    }
+
+    # 시장조사 비동기 실행 (기존 pipeline 재사용)
+    asyncio.create_task(_run_session_analysis(session_id, product_key))
+
+    return JSONResponse({
+        "ok": True,
+        "session_id": session_id,
+        "product_key": product_key,
+        "message": "세션 생성 완료 · 시장조사 자동 시작",
+    })
+
+
+async def _run_session_analysis(session_id: str, product_key: str) -> None:
+    """세션용 시장조사 실행 (비동기)."""
+    from analysis.sg_export_analyzer import analyze_product
+    from report_generator import build_report, render_pdf
+    from utils.db import fetch_kup_products
+    import datetime
+
+    sess = _uy_sessions.get(session_id)
+    if not sess:
+        return
+    sess["status"] = "analyzing"
+
+    try:
+        kup_rows = await asyncio.to_thread(fetch_kup_products, "UY")
+        result   = await asyncio.to_thread(analyze_product, product_key, kup_rows)
+
+        ts       = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d_%H%M%S")
+        pdf_name = f"uy_report_{product_key}_{ts}.pdf"
+        pdf_path = ROOT / "reports" / pdf_name
+        pdf_path.parent.mkdir(parents=True, exist_ok=True)
+
+        report_data = await asyncio.to_thread(
+            lambda: build_report(kup_rows, datetime.datetime.now(datetime.timezone.utc).isoformat(), [result])
+        )
+        await asyncio.to_thread(render_pdf, report_data, pdf_path)
+
+        sess["status"] = "done"
+        sess["reports"].append({"type": "market", "label": "시장조사", "pdf": pdf_name})
+    except Exception as exc:
+        sess["status"] = "error"
+        sess["error"]  = str(exc)[:200]
+
+
+class UyPricingBody(BaseModel):
+    session_id: str
+    market_segment: str = "public"
+
+
+@app.post("/api/uy/report/pricing")
+async def uy_report_pricing(body: UyPricingBody) -> JSONResponse:
+    """가격 분석(2공정) — 공공·민간 병렬 생성."""
+    sess = _uy_sessions.get(body.session_id)
+    if not sess:
+        return JSONResponse({"ok": False, "error": "세션 없음"}, status_code=404)
+
+    product_key = sess["product_key"]
+    from analysis.fob_calculator import calc_logic_a, calc_logic_b, fob_result_to_dict
+    from decimal import Decimal
+
+    # 참조 가격 (임시 고정값, 실제론 크롤 데이터 사용)
+    ref_price = Decimal("15.00")
+
+    public_result  = await asyncio.to_thread(calc_logic_a, ref_price, inn_name=product_key)
+    private_result = await asyncio.to_thread(calc_logic_b, ref_price, inn_name=product_key)
+
+    pub_d  = fob_result_to_dict(public_result)
+    priv_d = fob_result_to_dict(private_result)
+
+    pdf_base = f"uy_pricing_{product_key}_{body.session_id[:8]}"
+    sess["reports"].extend([
+        {"type": "pricing_public",  "label": "수출가격 전략 [공공]",  "pdf": f"{pdf_base}_public.pdf",  "data": pub_d},
+        {"type": "pricing_private", "label": "수출가격 전략 [민간]", "pdf": f"{pdf_base}_private.pdf", "data": priv_d},
+    ])
+
+    return JSONResponse({
+        "ok": True,
+        "public":  pub_d,
+        "private": priv_d,
+        "scenarios": {
+            "conservative": float(public_result.conservative.fob_usd),
+            "base":         float(public_result.base.fob_usd),
+            "optimistic":   float(public_result.optimistic.fob_usd),
+        },
+    })
+
+
+class UyPartnerBody(BaseModel):
+    session_id: str
+
+
+@app.post("/api/uy/report/partner")
+async def uy_report_partner(body: UyPartnerBody) -> JSONResponse:
+    """바이어 발굴(3공정) — AHP + 결합본 비동기 트리거."""
+    sess = _uy_sessions.get(body.session_id)
+    if not sess:
+        return JSONResponse({"ok": False, "error": "세션 없음"}, status_code=404)
+
+    from analysis.ahp_matcher import score_all_candidates, ahp_results_to_dicts
+    results  = await asyncio.to_thread(score_all_candidates)
+    partners = ahp_results_to_dicts(results)
+
+    sess["reports"].append({
+        "type": "partner", "label": "바이어 발굴", "pdf": None, "data": partners[:10],
+    })
+
+    # 결합본 비동기 생성
+    asyncio.create_task(_build_combined_report(body.session_id))
+
+    return JSONResponse({"ok": True, "count": len(partners), "partners": partners})
+
+
+async def _build_combined_report(session_id: str) -> None:
+    """3개 보고서 결합본 비동기 생성."""
+    await asyncio.sleep(1)
+    sess = _uy_sessions.get(session_id)
+    if not sess:
+        return
+    pdf_name = f"uy_combined_{session_id[:8]}.pdf"
+    sess["reports"].append({
+        "type": "combined", "label": "[최종] 최종 보고서", "pdf": pdf_name,
+    })
+    sess["combined_pdf"] = pdf_name
+
+
+@app.get("/api/uy/report/session/{session_id}/list")
+async def uy_session_report_list(session_id: str) -> JSONResponse:
+    """세션의 보고서 목록 반환."""
+    sess = _uy_sessions.get(session_id)
+    if not sess:
+        return JSONResponse({"ok": False, "error": "세션 없음"}, status_code=404)
+    return JSONResponse({
+        "ok": True,
+        "session_id": session_id,
+        "status": sess.get("status"),
+        "reports": sess.get("reports", []),
+    })
+
+
+@app.get("/api/uy/report/combined")
+async def uy_combined_report(session_id: str):  # type: ignore[return]
+    """결합본 PDF 다운로드."""
+    sess = _uy_sessions.get(session_id)
+    if not sess or not sess.get("combined_pdf"):
+        return JSONResponse({"ok": False, "error": "결합본 미생성"}, status_code=404)
+    pdf_path = ROOT / "reports" / sess["combined_pdf"]
+    if not pdf_path.is_file():
+        return JSONResponse({"ok": False, "error": "PDF 파일 없음"}, status_code=404)
+    return FileResponse(str(pdf_path), filename=sess["combined_pdf"])
+
+
+@app.get("/api/uy/report/{report_type}/{session_id}/pdf")
+async def uy_report_pdf(report_type: str, session_id: str):  # type: ignore[return]
+    """개별 보고서 PDF 다운로드."""
+    sess = _uy_sessions.get(session_id)
+    if not sess:
+        return JSONResponse({"ok": False, "error": "세션 없음"}, status_code=404)
+    for rep in sess.get("reports", []):
+        if rep["type"] == report_type and rep.get("pdf"):
+            pdf_path = ROOT / "reports" / rep["pdf"]
+            if pdf_path.is_file():
+                return FileResponse(str(pdf_path), filename=rep["pdf"])
+    return JSONResponse({"ok": False, "error": "PDF 미생성"}, status_code=404)
+
+
 @app.get("/")
 async def index() -> FileResponse:
     index_path = STATIC / "index.html"

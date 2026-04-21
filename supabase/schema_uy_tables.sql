@@ -79,6 +79,52 @@ create table if not exists uy_market_targets (
 );
 
 -- =============================================================================
+-- 5. 팀 공통 테이블: uruguay (팀 헌법 공통 6컬럼 + UY 확장)
+--    팀 공통 8개 제품 UUID 기준으로 insert
+--    product_id 값 (절대 재생성 금지):
+--      Rosumeg Combigel:   2504d79b-c2ce-4660-9ea7-5576c8bb755f
+--      Atmeg Combigel:     859e60f9-8544-43b3-a6a0-f6c7529847eb
+--      Ciloduo:            fcae4399-aa80-4318-ad55-89d6401c10a9
+--      Gastiin CR:         24738c3b-3a5b-40a9-9e8e-889ec075b453
+--      Omethyl Cutielet:   f88b87b8-c0ab-4f6e-ba34-e9330d1d4e18
+--      Sereterol Activair: 014fd4d2-dc66-4fc1-8d4f-59695183387f
+--      Gadvoa Inj:         895f49ae-6ce3-44a3-93bd-bb77e027ba59
+--      Hydrine:            bdfc9883-6040-438a-8e7a-df01f1230682
+-- =============================================================================
+create table if not exists uruguay (
+  -- ⭐ 팀 공통 6컬럼 (절대 변경 금지 — 팀 헌법)
+  id                  uuid primary key default gen_random_uuid(),
+  product_id          uuid not null,
+  market_segment      text not null check (market_segment in ('public', 'private', 'default')),
+  fob_estimated_usd   decimal(12,4),              -- 2공정 결과물 (1공정 때는 NULL)
+  confidence          decimal(3,2) check (confidence between 0.0 and 1.0),
+  crawled_at          timestamptz not null default now(),
+
+  -- 🎨 UY 자유 컬럼 (현지 시장 구조에 맞게)
+  inn_name            text,
+  brand_name          text,
+  raw_price_uyu       decimal(12,2),              -- 현지 소매가 (UYU)
+  price_per_unit_uyu  decimal(10,4),              -- 단위당 가격
+  currency            text default 'UYU',
+  exchange_rate_usd   decimal(10,6),              -- UYU/USD 환율
+  tariff_rate         decimal(4,3) default 0.000, -- 관세율 (FTA 적용 시 0)
+  vat_rate            decimal(4,3) default 0.100, -- 의약품 부가세 10%
+  wholesale_margin    decimal(4,3),
+  retail_margin       decimal(4,3),
+  source_site         text,
+  source_url          text,
+  raw_text            text
+);
+
+-- 팀 공통 테이블 인덱스
+create index if not exists idx_uruguay_product    on uruguay(product_id);
+create index if not exists idx_uruguay_segment    on uruguay(market_segment);
+create index if not exists idx_uruguay_crawled    on uruguay(crawled_at desc);
+
+-- RLS 비활성화 (프로젝트 공통 정책)
+alter table if exists uruguay disable row level security;
+
+-- =============================================================================
 -- 인덱스
 -- =============================================================================
 create index if not exists idx_uy_pricing_inn        on uy_pricing(inn_name);
