@@ -39,7 +39,9 @@ class FobResult:
 
 def _env_rate(key: str, default: float) -> Decimal:
     try:
-        return Decimal(str(float(os.environ.get(key, str(default)))))
+        raw = os.environ.get(key, str(default))
+        text = str(raw).split("#", 1)[0].strip()
+        return Decimal(str(float(text or default)))
     except Exception:
         return Decimal(str(default))
 
@@ -199,7 +201,7 @@ def fob_result_to_dict(result: FobResult) -> dict:
 
 def msp_copayment_check(fob_usd: Decimal, uyu_per_usd: float = 40.3) -> dict:
     """산출된 FOB가 MSP 코페이먼트 상한선 제약 내에 있는지 검증."""
-    ceiling_uyu = float(os.environ.get("UY_COPAYMENT_CEILING_UYU", "880"))
+    ceiling_uyu = float(_env_rate("UY_COPAYMENT_CEILING_UYU", 880))
     ceiling_usd = ceiling_uyu / uyu_per_usd
     within = float(fob_usd) <= ceiling_usd
     return {

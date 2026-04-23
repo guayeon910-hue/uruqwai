@@ -18,7 +18,7 @@ import re
 from dataclasses import dataclass, field
 from urllib.parse import urlencode
 
-from utils.uy_parser import ParsedDrug, parse_drug_text
+from utils.uy_parser import ParsedDrug, apply_query_inn, parse_drug_text
 
 BASE_URL = "https://comprasestatales.gub.uy"
 SEARCH_PATH = "/consultas/buscar"
@@ -198,6 +198,7 @@ async def crawl_sice(
             source_site="sice",
             source_url=award.url,
         )
+        drug = apply_query_inn(drug, inn_name)
         if drug:
             drug.extra["organismo"] = award.organismo
             drug.extra["fecha"] = award.fecha

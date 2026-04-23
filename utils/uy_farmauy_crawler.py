@@ -17,8 +17,7 @@ import os
 
 from bs4 import BeautifulSoup  # type: ignore[import]
 
-from utils.uy_parser import ParsedDrug, parse_drug_text
-from utils.uy_parser import ParsedDrug, parse_drug_text
+from utils.uy_parser import ParsedDrug, apply_observed_price, apply_query_inn, parse_drug_text
 
 BASE_URL = "https://farma.uy"
 SEARCH_URL = f"{BASE_URL}/search"
@@ -141,6 +140,8 @@ async def crawl_farmauy(
             source_site="farmauy",
             source_url=raw.url,
         )
+        drug = apply_observed_price(drug, raw.price_uyu)
+        drug = apply_query_inn(drug, inn_name)
         if drug:
             drug.extra["in_stock"] = raw.in_stock
         parsed.append(drug)

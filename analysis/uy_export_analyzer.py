@@ -30,6 +30,48 @@ DEFAULT_INN_NAMES: list[str] = [
 OUTLIER_THRESHOLD = 0.30  # ORPM 기준 ±30% 초과 시 confidence 강등
 
 
+def _env_float(key: str, default: float) -> float:
+    raw = os.environ.get(key)
+    if raw is None:
+        return default
+    text = str(raw).split("#", 1)[0].strip()
+    if not text:
+        return default
+    try:
+        return float(text)
+    except ValueError:
+        return default
+
+
+SOURCE_NAMES = {
+    "sice": "SICE",
+    "farmashop": "Farmashop",
+    "farmauy": "Farma.uy",
+    "sanroque": "San Roque",
+    "rex": "Farmacia Rex",
+    "farmacity": "Farmacity Uruguay",
+    "eltunel": "Farmacia El Tunel",
+    "antartida": "Farmacia Antartida",
+}
+
+
+def _source_sites(parsed_list: list[Any]) -> list[str]:
+    sites = {
+        str(getattr(drug, "source_site", "") or "").strip()
+        for drug in parsed_list
+    }
+    return sorted(site for site in sites if site)
+
+
+def _source_label(parsed_list: list[Any], market_segment: str) -> str:
+    sites = _source_sites(parsed_list)
+    names = [SOURCE_NAMES.get(site, site) for site in sites]
+    suffix = f": {', '.join(names)}" if names else ""
+    if market_segment == "public":
+        return f"Uruguay public award price{suffix}"
+    return f"Uruguay private retail price{suffix}"
+
+
 async def run_all_crawlers(
     inn_names: list[str] | None = None,
     emit: Any = None,
@@ -39,6 +81,9 @@ async def run_all_crawlers(
     from utils.uy_sanroque_crawler import crawl_sanroque
     from utils.uy_farmashop_crawler import crawl_farmashop
     from utils.uy_sice_crawler import crawl_sice_to_parsed
+    from utils.uy_farmacity_crawler import crawl_farmacity
+    from utils.uy_eltunel_crawler import crawl_eltunel
+    from utils.uy_antartida_crawler import crawl_antartida
 
     targets = inn_names or DEFAULT_INN_NAMES
     all_results: dict[str, list[Any]] = {}
@@ -53,11 +98,23 @@ async def run_all_crawlers(
             crawl_sanroque(inn),
             crawl_farmashop(inn),
             crawl_sice_to_parsed(inn),
+            crawl_farmacity(inn),
+            crawl_eltunel(inn),
+            crawl_antartida(inn),
         ]
         results = await asyncio.gather(*crawl_tasks, return_exceptions=True)
 
         merged: list[Any] = []
-        source_labels = ["farmauy", "rex", "sanroque", "farmashop", "sice"]
+        source_labels = [
+            "farmauy",
+            "rex",
+            "sanroque",
+            "farmashop",
+            "sice",
+            "farmacity",
+            "eltunel",
+            "antartida",
+        ]
         for label, result in zip(source_labels, results):
             if isinstance(result, Exception):
                 if emit:
@@ -102,8 +159,12 @@ def _detect_outliers(
     return parsed_list
 
 
-def _build_db_row(drug: Any, product_id: str | None = None) -> dict[str, Any]:
-    vat_rate = float(os.environ.get("UY_VAT_PHARMA_PCT", "10.0")) / 100.0
+def _build_db_row(
+    drug: Any,
+    product_id: str | None = None,
+    product_key: str | None = None,
+) -> dict[str, Any]:
+    vat_rate = _env_float("UY_VAT_PHARMA_PCT", 10.0) / 100.0
 
     segment = "public" if getattr(drug, "source_site", "") == "sice" else "private"
     confidence_map = {
@@ -112,6 +173,9 @@ def _build_db_row(drug: Any, product_id: str | None = None) -> dict[str, Any]:
         "farmauy":   0.75,
         "sanroque":  0.7,
         "rex":       0.7,
+        "farmacity": 0.8,
+        "eltunel":   0.8,
+        "antartida": 0.75,
     }
     site = getattr(drug, "source_site", "")
     base_conf = confidence_map.get(site, 0.6)
@@ -123,7 +187,9 @@ def _build_db_row(drug: Any, product_id: str | None = None) -> dict[str, Any]:
         farmacard_uyu = float(fc)
 
     return {
+        "country": "UY",
         "product_id": product_id,
+        "product_key": product_key or "",
         "market_segment": segment,
         "fob_estimated_usd": None,
         "confidence": round(final_conf, 2),
@@ -143,16 +209,20 @@ def _build_db_row(drug: Any, product_id: str | None = None) -> dict[str, Any]:
     }
 
 
-async def save_to_supabase(rows: list[dict[str, Any]]) -> int:
+async def save_to_supabase(rows: list[dict[str, Any]]) -> tuple[int, str | None]:
     if not rows:
-        return 0
+        return 0, None
     try:
         from utils.db import get_supabase_client
         sb = get_supabase_client()
-        result = sb.table("uy_pricing").insert(rows).execute()
-        return len(result.data) if result.data else 0
-    except Exception:
-        return 0
+        result = (
+            sb.table("uy_pricing")
+            .upsert(rows, on_conflict="country,product_key,source_site,source_url,inn_name")
+            .execute()
+        )
+        return (len(result.data) if result.data else len(rows)), None
+    except Exception as exc:
+        return 0, str(exc)[:500]
 
 
 async def run_fob_calculation(
@@ -173,14 +243,24 @@ async def run_fob_calculation(
         if prices:
             avg_public = Decimal(str(sum(prices) / len(prices)))
             result_a = calc_logic_a(avg_public, inn_name=inn_name)
-            fob_results.append({**fob_result_to_dict(result_a), "source_count": len(public_drugs)})
+            fob_results.append({
+                **fob_result_to_dict(result_a),
+                "source_count": len(public_drugs),
+                "source_label": _source_label(public_drugs, "public"),
+                "source_sites": _source_sites(public_drugs),
+            })
 
     if private_drugs:
         prices = [float(d.price_per_unit_usd) for d in private_drugs if float(d.price_per_unit_usd) > 0]
         if prices:
             avg_private = Decimal(str(sum(prices) / len(prices)))
             result_b = calc_logic_b(avg_private, inn_name=inn_name)
-            fob_results.append({**fob_result_to_dict(result_b), "source_count": len(private_drugs)})
+            fob_results.append({
+                **fob_result_to_dict(result_b),
+                "source_count": len(private_drugs),
+                "source_label": _source_label(private_drugs, "private"),
+                "source_sites": _source_sites(private_drugs),
+            })
 
     return fob_results
 
@@ -189,6 +269,8 @@ async def analyze_uy_market(
     inn_names: list[str] | None = None,
     save_db: bool = True,
     emit: Any = None,
+    product_key: str | None = None,
+    product_id: str | None = None,
 ) -> dict[str, Any]:
     start = time.time()
     targets = inn_names or DEFAULT_INN_NAMES
@@ -200,18 +282,26 @@ async def analyze_uy_market(
 
     for inn, parsed_list in crawl_results.items():
         cleaned = _detect_outliers(parsed_list, benchmark_usd=None)
-        rows = [_build_db_row(d) for d in cleaned]
+        rows = [
+            _build_db_row(d, product_id=product_id, product_key=product_key)
+            for d in cleaned
+        ]
         all_db_rows.extend(rows)
         fob_by_inn[inn] = await run_fob_calculation(cleaned, inn)
 
     saved_count = 0
+    save_error: str | None = None
     if save_db:
-        saved_count = await save_to_supabase(all_db_rows)
+        saved_count, save_error = await save_to_supabase(all_db_rows)
         if emit:
             await emit({
                 "phase": "uy_db",
-                "message": f"Supabase uy_pricing {saved_count}건 적재 완료",
-                "level": "success",
+                "message": (
+                    f"Supabase uy_pricing {saved_count}건 저장 완료"
+                    if save_error is None
+                    else f"Supabase uy_pricing 저장 실패: {save_error}"
+                ),
+                "level": "success" if save_error is None else "warn",
             })
 
     total_count = sum(len(v) for v in crawl_results.values())
@@ -223,6 +313,7 @@ async def analyze_uy_market(
         "inn_names": targets,
         "total_collected": total_count,
         "saved_to_db": saved_count,
+        "db_save_error": save_error,
         "fob_results": fob_by_inn,
         "crawl_summary": {
             inn: len(items) for inn, items in crawl_results.items()

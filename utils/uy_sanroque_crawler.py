@@ -15,7 +15,7 @@ import os
 
 from bs4 import BeautifulSoup  # type: ignore[import]
 
-from utils.uy_parser import ParsedDrug, parse_drug_text
+from utils.uy_parser import ParsedDrug, apply_observed_price, apply_query_inn, parse_drug_text
 
 BASE_URL = "https://sanroque.com.uy"
 RATE_LIMIT_DELAY = 2.0
@@ -168,6 +168,8 @@ async def crawl_sanroque(
             source_site="sanroque",
             source_url=raw.url,
         )
+        drug = apply_observed_price(drug, raw.price_uyu)
+        drug = apply_query_inn(drug, inn_name)
         if drug and raw.promo_price_uyu:
             drug.extra["promo_price_uyu"] = raw.promo_price_uyu
         parsed.append(drug)

@@ -348,24 +348,63 @@ _pipeline_tasks: dict[str, dict[str, Any]] = {}
 async def _run_pipeline_for_product(product_key: str) -> None:
     task = _pipeline_tasks[product_key]
     try:
+        try:
+            from reports.uy_report_content import PRODUCTS as UY_PRODUCTS
+            is_uy_product = product_key in UY_PRODUCTS or product_key.startswith("UY_")
+        except Exception:
+            is_uy_product = product_key.startswith("UY_")
+
         # 0. DB 조회 (Supabase)
         task.update({"step": "db_load", "step_label": "Supabase 데이터 로드 중…"})
         await _emit({"phase": "pipeline", "message": f"{product_key} — DB 조회 중", "level": "info"})
 
         from utils.db import fetch_kup_products
-        _country = "UY" if product_key.startswith("UY_") else "SG"
+        _country = "UY" if is_uy_product else "SG"
         kup_rows = await asyncio.to_thread(fetch_kup_products, _country)
         db_row = next((r for r in kup_rows if r.get("product_id") == product_key), None)
 
         if db_row is None:
             await _emit({"phase": "pipeline", "message": f"DB에서 품목 미발견: {product_key}", "level": "warn"})
 
+        uy_crawl_data = None
+        if is_uy_product:
+            task.update({"step": "crawl", "step_label": "우루과이 가격 데이터 크롤링 중…"})
+            from analysis.uy_export_analyzer import analyze_uy_market
+            from reports.uy_report_content import get_product
+
+            prod = get_product(product_key)
+            keyword = prod.get("search_keyword") or prod.get("inn") or product_key
+            await _emit({
+                "phase": "pipeline",
+                "message": f"우루과이 소스 크롤링 시작: {keyword}",
+                "level": "info",
+            })
+            uy_crawl_data = await analyze_uy_market(
+                inn_names=[keyword],
+                save_db=False,
+                emit=_emit,
+                product_key=product_key,
+            )
+            task["uy_crawl"] = uy_crawl_data
+            total_collected = int(uy_crawl_data.get("total_collected", 0) or 0)
+            await _emit({
+                "phase": "pipeline",
+                "message": f"우루과이 크롤링 완료: {total_collected}건 수집",
+                "level": "success" if total_collected else "warn",
+            })
+
         # 1. Claude 분석
         task.update({"step": "analyze", "step_label": "Claude 분석 중…"})
         await _emit({"phase": "pipeline", "message": f"{product_key} — 분석 시작", "level": "info"})
 
-        from analysis.sg_export_analyzer import analyze_product
-        result = await analyze_product(product_key, db_row)
+        if is_uy_product:
+            from analysis.uy_product_analyzer import analyze_uy_product
+
+            result = await analyze_uy_product(product_key, db_row, uy_crawl_data)
+        else:
+            from analysis.sg_export_analyzer import analyze_product
+
+            result = await analyze_product(product_key, db_row)
         task["result"] = result
         verdict = result.get("verdict") or "미분석"
         await _emit({"phase": "pipeline", "message": f"분석 완료 — {verdict}", "level": "success"})
@@ -382,27 +421,37 @@ async def _run_pipeline_for_product(product_key: str) -> None:
         task.update({"step": "report", "step_label": "PDF 생성 중…"})
         await _emit({"phase": "pipeline", "message": "PDF 보고서 생성 중…", "level": "info"})
 
-        from datetime import datetime, timezone as _tz
-        from report_generator import build_report, render_pdf
-
-        _ts = datetime.now(_tz.utc).strftime("%Y%m%d_%H%M%S")
         _reports_dir = ROOT / "reports"
         _reports_dir.mkdir(parents=True, exist_ok=True)
 
-        # kup_rows는 Step 0에서 이미 비동기로 가져왔으므로 재사용 (DB 이중 조회 방지)
-        _refs_map = {product_key: refs}
-        _report = await asyncio.to_thread(
-            lambda: build_report(
-                kup_rows,
-                datetime.now(_tz.utc).isoformat(),
-                [result],
-                references=_refs_map,
+        if is_uy_product:
+            from reports.uy_pdf_generator import generate_full_report
+
+            _pdf_path = await asyncio.to_thread(
+                generate_full_report,
+                product_key,
+                uy_crawl_data,
+                _reports_dir,
             )
-        )
-        _prefix = "uy_report" if product_key.startswith("UY_") else "sg_report"
-        _pdf_name = f"{_prefix}_{product_key}_{_ts}.pdf"
-        _pdf_path = _reports_dir / _pdf_name
-        await asyncio.to_thread(render_pdf, _report, _pdf_path)
+            _pdf_name = Path(_pdf_path).name
+        else:
+            from datetime import datetime, timezone as _tz
+            from report_generator import build_report, render_pdf
+
+            _ts = datetime.now(_tz.utc).strftime("%Y%m%d_%H%M%S")
+            # kup_rows는 Step 0에서 이미 비동기로 가져왔으므로 재사용 (DB 이중 조회 방지)
+            _refs_map = {product_key: refs}
+            _report = await asyncio.to_thread(
+                lambda: build_report(
+                    kup_rows,
+                    datetime.now(_tz.utc).isoformat(),
+                    [result],
+                    references=_refs_map,
+                )
+            )
+            _pdf_name = f"sg_report_{product_key}_{_ts}.pdf"
+            _pdf_path = _reports_dir / _pdf_name
+            await asyncio.to_thread(render_pdf, _report, _pdf_path)
 
         task["pdf"] = _pdf_name
         task.update({"status": "done", "step": "done", "step_label": "완료"})
@@ -517,7 +566,7 @@ async def trigger_pipeline(product_key: str) -> JSONResponse:
         raise HTTPException(status_code=409, detail="이미 실행 중입니다.")
     _pipeline_tasks[product_key] = {
         "status": "running", "step": "init", "step_label": "시작 중…",
-        "result": None, "refs": [], "pdf": None,
+        "result": None, "refs": [], "pdf": None, "uy_crawl": None,
     }
     asyncio.create_task(_run_pipeline_for_product(product_key))
     return JSONResponse({"ok": True, "message": "파이프라인 시작됨"})
@@ -535,6 +584,7 @@ async def pipeline_status(product_key: str) -> JSONResponse:
         "has_result": task["result"] is not None,
         "has_pdf":    bool(task["pdf"]),
         "ref_count":  len(task.get("refs", [])),
+        "uy_crawl_count": int((task.get("uy_crawl") or {}).get("total_collected", 0) or 0),
     })
 
 
@@ -549,6 +599,7 @@ async def pipeline_result(product_key: str) -> JSONResponse:
         "result": task.get("result"),
         "refs":   task.get("refs", []),
         "pdf":    task.get("pdf"),
+        "uy_crawl": task.get("uy_crawl"),
     })
 
 
@@ -1047,29 +1098,29 @@ async def p2_price_analyze_api(request: Request) -> JSONResponse:
 
         # product_id → 우루과이 크롤·FOB에 쓰는 성분 검색 문자열 (UY·SG·UUID 공통)
         INN_MAP: dict[str, str] = {
-            "UY_cilostazol_cr_200":        "Cilostazol CR 200mg SR",
-            "UY_ciloduo_cilosta_rosuva":   "Cilostazol + Rosuvastatin",
-            "UY_rosumeg_combigel":         "Rosuvastatin + Omega-3",
-            "UY_atmeg_combigel":           "Atorvastatin + Omega-3",
-            "UY_gastiin_cr_mosapride":     "Mosapride CR",
-            "UY_omethyl_omega3_2g":        "Omega-3 EE 2g",
+            "UY_cilostazol_cr_200":        "Cilostazol",
+            "UY_ciloduo_cilosta_rosuva":   "Cilostazol",
+            "UY_rosumeg_combigel":         "Rosuvastatin",
+            "UY_atmeg_combigel":           "Atorvastatin",
+            "UY_gastiin_cr_mosapride":     "Mosapride",
+            "UY_omethyl_omega3_2g":        "Omega-3",
             "014fd4d2-dc66-4fc1-8d4f-59695183387f": "Fluticasone / Salmeterol",
             "895f49ae-6ce3-44a3-93bd-bb77e027ba59": "Gadobutrol 604mg",
             "bdfc9883-6040-438a-8e7a-df01f1230682": "Hydroxyurea 500mg",
-            "2504d79b-c2ce-4660-9ea7-5576c8bb755f": "Rosuvastatin + Omega-3",
-            "859e60f9-8544-43b3-a6a0-f6c7529847eb": "Atorvastatin + Omega-3",
-            "fcae4399-aa80-4318-ad55-89d6401c10a9": "Cilostazol + Rosuvastatin",
-            "24738c3b-3a5b-40a9-9e8e-889ec075b453": "Mosapride CR",
-            "f88b87b8-c0ab-4f6e-ba34-e9330d1d4e18": "Omega-3 EE 2g",
+            "2504d79b-c2ce-4660-9ea7-5576c8bb755f": "Rosuvastatin",
+            "859e60f9-8544-43b3-a6a0-f6c7529847eb": "Atorvastatin",
+            "fcae4399-aa80-4318-ad55-89d6401c10a9": "Cilostazol",
+            "24738c3b-3a5b-40a9-9e8e-889ec075b453": "Mosapride",
+            "f88b87b8-c0ab-4f6e-ba34-e9330d1d4e18": "Omega-3",
             # SG 1공정 품목 → 동일 성분으로 UY 시장 FOB (프론트는 report_data만 보내는 경우가 많음)
             "SG_sereterol_activair":       "Fluticasone / Salmeterol",
-            "SG_omethyl_omega3_2g":        "Omega-3 EE 2g",
+            "SG_omethyl_omega3_2g":        "Omega-3",
             "SG_hydrine_hydroxyurea_500":  "Hydroxyurea 500mg",
             "SG_gadvoa_gadobutrol_604":    "Gadobutrol 604mg",
-            "SG_rosumeg_combigel":         "Rosuvastatin + Omega-3",
-            "SG_atmeg_combigel":           "Atorvastatin + Omega-3",
-            "SG_ciloduo_cilosta_rosuva":   "Cilostazol + Rosuvastatin",
-            "SG_gastiin_cr_mosapride":     "Mosapride CR",
+            "SG_rosumeg_combigel":         "Rosuvastatin",
+            "SG_atmeg_combigel":           "Atorvastatin",
+            "SG_ciloduo_cilosta_rosuva":   "Cilostazol",
+            "SG_gastiin_cr_mosapride":     "Mosapride",
         }
 
         resolved_key = product_key
@@ -1100,7 +1151,11 @@ async def p2_price_analyze_api(request: Request) -> JSONResponse:
             })
 
         from analysis.uy_export_analyzer import analyze_uy_market
-        result = await analyze_uy_market(inn_names=[inn_name], save_db=True)
+        result = await analyze_uy_market(
+            inn_names=[inn_name],
+            save_db=True,
+            product_key=resolved_key or product_key,
+        )
 
         fob_res = result.get("fob_results", {}).get(inn_name, [])
         if not fob_res:
@@ -1205,7 +1260,7 @@ async def status() -> dict[str, Any]:
 @app.get("/api/health")
 async def health() -> dict[str, Any]:
     """Render 헬스체크용 경량 엔드포인트."""
-    return {"ok": True, "service": "sg-analysis-dashboard"}
+    return {"ok": True, "service": "uy-analysis-dashboard"}
 
 
 @app.get("/api/stream")
@@ -1238,6 +1293,12 @@ async def stream() -> StreamingResponse:
 _buyer_task: dict[str, Any] = {}
 
 _PROD_LABELS: dict[str, str] = {
+    "UY_cilostazol_cr_200":      "Cilostazol CR (Cilostazol)",
+    "UY_ciloduo_cilosta_rosuva": "Ciloduo (Cilostazol+Rosuvastatin)",
+    "UY_rosumeg_combigel":       "Rosumeg Combigel (Rosuvastatin+Omega-3)",
+    "UY_atmeg_combigel":         "Atmeg Combigel (Atorvastatin+Omega-3)",
+    "UY_gastiin_cr_mosapride":   "Gastiin CR (Mosapride citrate 15mg)",
+    "UY_omethyl_omega3_2g":      "Omethyl Cutielet (Omega-3 ethyl esters 2g)",
     "SG_sereterol_activair":      "Sereterol Activair (Fluticasone+Salmeterol)",
     "SG_omethyl_omega3_2g":       "Omethyl Cutielet (Omega-3 에틸에스테르 2g)",
     "SG_hydrine_hydroxyurea_500": "Hydrine (Hydroxyurea 500mg)",
@@ -1250,17 +1311,17 @@ _PROD_LABELS: dict[str, str] = {
 
 
 class BuyerRunBody(BaseModel):
-    product_key:     str = "SG_sereterol_activair"
+    product_key:     str = "UY_cilostazol_cr_200"
     active_criteria: list[str] | None = None
-    target_country:  str = "Singapore"
-    target_region:   str = "Asia"
+    target_country:  str = "Uruguay"
+    target_region:   str = "South America"
 
 
 async def _run_buyer_pipeline(
     product_key: str,
     active_criteria: list[str] | None = None,
-    target_country: str = "Singapore",
-    target_region: str = "Asia",
+    target_country: str = "Uruguay",
+    target_region: str = "South America",
 ) -> None:
     global _buyer_task
 
@@ -1433,6 +1494,7 @@ _uy_crawl_cache: dict[str, Any] = {"result": None, "running": False}
 class UyCrawlBody(BaseModel):
     inn_names: list[str] = ["Cilostazol"]
     save_db: bool = True
+    product_key: str | None = None
 
 
 @app.post("/api/uy/crawl")
@@ -1449,6 +1511,7 @@ async def trigger_uy_crawl(body: UyCrawlBody | None = None) -> JSONResponse:
                 inn_names=req.inn_names,
                 save_db=req.save_db,
                 emit=_emit,
+                product_key=req.product_key,
             )
             _uy_crawl_cache["result"] = result
         finally:
@@ -1468,17 +1531,39 @@ async def uy_crawl_status() -> JSONResponse:
 
 
 @app.get("/api/uy/pricing")
-async def api_uy_pricing(inn_name: str | None = None, limit: int = 100) -> JSONResponse:
+async def api_uy_pricing(
+    inn_name: str | None = None,
+    product_key: str | None = None,
+    limit: int = 100,
+) -> JSONResponse:
     try:
         from utils.db import get_supabase_client
         sb = get_supabase_client()
-        query = sb.table("uy_pricing").select("*").order("crawled_at", desc=True).limit(limit)
+        query = (
+            sb.table("uy_pricing")
+            .select("*")
+            .eq("country", "UY")
+            .order("crawled_at", desc=True)
+            .limit(limit)
+        )
         if inn_name:
             query = query.ilike("inn_name", f"%{inn_name}%")
+        if product_key:
+            query = query.eq("product_key", product_key)
         result = query.execute()
-        return JSONResponse({"ok": True, "count": len(result.data), "rows": result.data})
+        rows = result.data or []
+        return JSONResponse({"ok": True, "count": len(rows), "rows": rows, "source_table": "uy_pricing"})
     except Exception as exc:
-        return JSONResponse({"ok": False, "error": str(exc)[:200], "rows": []})
+        message = str(exc)
+        if "PGRST205" in message and "uy_pricing" in message:
+            return JSONResponse({
+                "ok": True,
+                "count": 0,
+                "rows": [],
+                "source_table": "uy_pricing",
+                "warning": "Supabase uy_pricing table is not created yet. Run supabase/schema_uy_tables.sql to persist UY crawl results.",
+            })
+        return JSONResponse({"ok": False, "error": message[:200], "rows": []})
 
 
 # ── FOB 역산기 ────────────────────────────────────────────────────────────────
@@ -1826,7 +1911,10 @@ async def uy_full_pdf(body: UyFullPdfBody) -> FileResponse:
             from reports.uy_report_content import get_product
             prod = get_product(body.product_key)
             crawl_data = await analyze_uy_market(
-                inn_names=[prod["search_keyword"]], save_db=False)
+                inn_names=[prod["search_keyword"]],
+                save_db=False,
+                product_key=body.product_key,
+            )
         except Exception:
             pass
 

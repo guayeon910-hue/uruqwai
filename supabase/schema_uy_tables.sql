@@ -7,7 +7,9 @@
 create table if not exists uy_pricing (
   -- 팀 공통 6컬럼 (변경 금지)
   id                  uuid primary key default gen_random_uuid(),
-  product_id          uuid,
+  country             text not null default 'UY' check (country = 'UY'),
+  product_id          text,
+  product_key         text not null default '',
   market_segment      text check (market_segment in ('public', 'private')),
   fob_estimated_usd   decimal(12,4),
   confidence          decimal(3,2) check (confidence between 0.0 and 1.0),
@@ -17,7 +19,8 @@ create table if not exists uy_pricing (
   inn_name            text not null,
   brand_name          text,
   source_site         text check (source_site in
-    ('sice', 'farmashop', 'farmauy', 'sanroque', 'rex', 'orpm', 'msp')),
+    ('sice', 'farmashop', 'farmauy', 'sanroque', 'rex', 'orpm', 'msp',
+     'farmacity', 'eltunel', 'antartida')),
   raw_price_uyu       decimal(12,2),
   package_size        int,
   price_per_unit_uyu  decimal(10,4),
@@ -25,12 +28,70 @@ create table if not exists uy_pricing (
   vat_rate            decimal(4,3) default 0.100,
   pharmacy_margin     decimal(4,3),
   farmacard_price_uyu decimal(12,2),
-  source_url          text,
+  source_url          text not null default '',
   raw_text            text,
   strength_mg         decimal(10,3),
   dosage_form         text,
   manufacturer        text
 );
+
+-- Existing installs may have the older source_site check or no product_key/country.
+alter table if exists uy_pricing add column if not exists country text not null default 'UY';
+alter table if exists uy_pricing add column if not exists product_key text not null default '';
+alter table if exists uy_pricing alter column product_key set default '';
+update uy_pricing set product_key = '' where product_key is null;
+alter table if exists uy_pricing alter column product_key set not null;
+alter table if exists uy_pricing alter column product_id type text using product_id::text;
+alter table if exists uy_pricing alter column source_url set default '';
+update uy_pricing set source_url = '' where source_url is null;
+alter table if exists uy_pricing alter column source_url set not null;
+
+do $$
+declare
+  constraint_name text;
+begin
+  select conname into constraint_name
+  from pg_constraint
+  where conrelid = 'uy_pricing'::regclass
+    and conname like '%source_site%check%'
+  limit 1;
+  if constraint_name is not null then
+    execute format('alter table uy_pricing drop constraint %I', constraint_name);
+  end if;
+end $$;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conrelid = 'uy_pricing'::regclass
+      and conname = 'uy_pricing_country_check'
+  ) then
+    alter table uy_pricing
+      add constraint uy_pricing_country_check check (country = 'UY');
+  end if;
+end $$;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conrelid = 'uy_pricing'::regclass
+      and conname = 'uy_pricing_source_site_check'
+  ) then
+    alter table uy_pricing
+      add constraint uy_pricing_source_site_check check (
+        source_site in (
+          'sice', 'farmashop', 'farmauy', 'sanroque', 'rex', 'orpm', 'msp',
+          'farmacity', 'eltunel', 'antartida'
+        )
+      );
+  end if;
+end $$;
+
+drop index if exists uq_uy_pricing_source;
+create unique index if not exists uq_uy_pricing_source
+  on uy_pricing(country, product_key, source_site, source_url, inn_name);
 
 -- 2. 품목별 분석 컨텍스트
 create table if not exists uy_product_context (
@@ -131,6 +192,8 @@ create index if not exists idx_uy_pricing_inn        on uy_pricing(inn_name);
 create index if not exists idx_uy_pricing_segment    on uy_pricing(market_segment);
 create index if not exists idx_uy_pricing_source     on uy_pricing(source_site);
 create index if not exists idx_uy_pricing_crawled    on uy_pricing(crawled_at desc);
+create index if not exists idx_uy_pricing_country    on uy_pricing(country);
+create index if not exists idx_uy_pricing_product_key on uy_pricing(product_key);
 create index if not exists idx_uy_ctx_pid            on uy_product_context(product_id);
 create index if not exists idx_ahp_rank              on indonesia_ahp_partners(rank);
 create index if not exists idx_uy_targets_country    on uy_market_targets(country);

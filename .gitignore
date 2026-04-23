@@ -21,6 +21,7 @@ env/
 
 # 생성 파일 (보고서 PDF, 로그)
 reports/
+fonts/
 *.pdf
 *.log
 logs/

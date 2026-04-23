@@ -19,6 +19,8 @@ class TestExportAnalyzerStatic(unittest.TestCase):
             k: os.environ.pop(k, None)
             for k in ("CLAUDE_API_KEY", "ANTHROPIC_API_KEY", "PERPLEXITY_API_KEY", "PBS_FETCH")
         }
+        for k in ("CLAUDE_API_KEY", "ANTHROPIC_API_KEY", "PERPLEXITY_API_KEY"):
+            os.environ[k] = ""
         os.environ["PBS_FETCH"] = "0"
 
     def tearDown(self) -> None:
@@ -26,9 +28,11 @@ class TestExportAnalyzerStatic(unittest.TestCase):
         for k, v in self._orig.items():
             if v is not None:
                 os.environ[k] = v
+            else:
+                os.environ.pop(k, None)
 
     def _run(self, coro):
-        return asyncio.get_event_loop().run_until_complete(coro)
+        return asyncio.run(coro)
 
     def test_analyze_all_returns_results(self) -> None:
         """analyze_all이 결과를 반환해야 함 (Supabase에 품목 있으면 8건)."""

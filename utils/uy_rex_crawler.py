@@ -15,7 +15,7 @@ import os
 
 from bs4 import BeautifulSoup  # type: ignore[import]
 
-from utils.uy_parser import ParsedDrug, parse_drug_text
+from utils.uy_parser import ParsedDrug, apply_observed_price, apply_query_inn, parse_drug_text
 
 BASE_URL = "https://farmaciarex.uy"
 SEARCH_PATH = "/search"
@@ -131,6 +131,8 @@ async def crawl_rex(
             source_site="rex",
             source_url=raw.url,
         )
+        drug = apply_observed_price(drug, raw.price_uyu)
+        drug = apply_query_inn(drug, inn_name)
         if drug and raw.savings_pct is not None:
             drug.extra["savings_pct"] = raw.savings_pct
         parsed.append(drug)

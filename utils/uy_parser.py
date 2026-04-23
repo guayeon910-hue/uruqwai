@@ -99,6 +99,60 @@ def _safe_decimal(v: Any) -> Decimal | None:
         return None
 
 
+def parse_uyu_decimal(value: Any) -> Decimal | None:
+    """Parse Uruguay peso strings such as ``$949,00`` or ``1.249,00``."""
+    if value is None:
+        return None
+    text = re.sub(r"[^\d.,]", "", str(value)).strip()
+    if not text:
+        return None
+
+    if "," in text and "." in text:
+        if text.rfind(",") > text.rfind("."):
+            text = text.replace(".", "").replace(",", ".")
+        else:
+            text = text.replace(",", "")
+    elif "," in text:
+        whole, _, frac = text.rpartition(",")
+        text = f"{whole}.{frac}" if len(frac) in (1, 2) else text.replace(",", "")
+    elif text.count(".") > 1:
+        whole, _, frac = text.rpartition(".")
+        text = f"{whole.replace('.', '')}.{frac}" if len(frac) in (1, 2) else text.replace(".", "")
+
+    return _safe_decimal(text)
+
+
+def apply_observed_price(drug: "ParsedDrug | None", price_uyu: Any) -> "ParsedDrug | None":
+    """Trust the price extracted from the site DOM over LLM/regex guesses."""
+    if drug is None:
+        return None
+    total = parse_uyu_decimal(price_uyu)
+    if total is None:
+        return drug
+
+    pack = drug.pack_size or 1
+    drug.total_price_uyu = total
+    drug.price_per_unit_uyu = total / Decimal(pack)
+    drug.price_per_unit_usd = drug.price_per_unit_uyu * Decimal(str(_uyu_to_usd_rate()))
+    drug.extra["observed_price_uyu"] = float(total)
+    return drug
+
+
+def apply_query_inn(drug: "ParsedDrug | None", inn_name: str) -> "ParsedDrug | None":
+    """Use the search INN as the canonical INN for site-search results."""
+    if drug is None:
+        return None
+    query_inn = str(inn_name or "").strip()
+    if not query_inn:
+        return drug
+    parsed_inn = str(drug.inn_name or "").strip()
+    if parsed_inn and parsed_inn.lower() != query_inn.lower():
+        drug.extra["parser_inn_name"] = parsed_inn
+        drug.confidence = min(drug.confidence, 0.7)
+    drug.inn_name = query_inn
+    return drug
+
+
 @dataclass
 class ParsedDrug:
     inn_name: str

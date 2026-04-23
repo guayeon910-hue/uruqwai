@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from urllib.parse import quote
 
-from utils.uy_parser import ParsedDrug, _safe_decimal, parse_drug_text
+from utils.uy_parser import ParsedDrug, _safe_decimal, apply_observed_price, apply_query_inn, parse_drug_text
 
 BASE_URL = "https://tienda.farmashop.com.uy"
 SEARCH_URL = f"{BASE_URL}/buscar"
@@ -192,6 +192,8 @@ async def crawl_farmashop(
             source_url=raw.url,
             farmacard_price_uyu=farmacard_dec,
         )
+        drug = apply_observed_price(drug, raw.regular_price_uyu)
+        drug = apply_query_inn(drug, inn_name)
         parsed.append(drug)
 
     return parsed

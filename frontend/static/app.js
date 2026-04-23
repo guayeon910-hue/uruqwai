@@ -143,7 +143,7 @@ async function loadMacro() {
 function runP2AiPipeline()   { return runP2PriceAnalysis(); }
 function setP2AiSeg(seg, el) { return setP2Market(seg, el); }
 
-/* ── 로딩 상태 헬퍼 (싱가포르 동일 패턴) ── */
+/* ── 로딩 상태 헬퍼 ── */
 function _showP1Loading()     { const el = document.getElementById('p1-loading-state');     if (el) el.style.display = 'flex'; }
 function _hideP1Loading()     { const el = document.getElementById('p1-loading-state');     if (el) el.style.display = 'none'; }
 function _showCustomLoading() { const el = document.getElementById('custom-loading-state'); if (el) el.style.display = 'flex'; }
@@ -193,7 +193,7 @@ function _initPreviewPage() {
   if (typeof L === 'undefined') return;
   const el = document.getElementById('sg-map');
   if (!el) return;
-  _saMap = L.map('sg-map', { zoomControl: true }).setView([1.3521, 103.8198], 11);
+  _saMap = L.map('sg-map', { zoomControl: true }).setView([-32.5228, -55.7658], 7);
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
     attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> | © <a href="https://leafletjs.com">Leaflet</a>',
   }).addTo(_saMap);
@@ -203,9 +203,9 @@ function _initPreviewPage() {
     iconSize: [13, 13],
     iconAnchor: [6, 6],
   });
-  L.marker([1.29027, 103.851959], { icon })
+  L.marker([-34.9011, -56.1645], { icon })
     .addTo(_saMap)
-    .bindPopup('<b>Singapore</b><br>싱가포르')
+    .bindPopup('<b>Uruguay</b><br>우루과이 · Montevideo')
     .openPopup();
 }
 
@@ -1168,10 +1168,9 @@ function _formatDetailed(text) {
 }
 
 /**
- * 참고 가격 포맷 (SAR 중심, 레거시 AUD/PBS 필드도 호환)
- *   - result.price_sar        : 신규 사우디 가격 (1순위)
- *   - result.pbs_dpmq_aud     : 레거시 AU PBS (2순위, 변환 참고용)
- *   - result.pbs_haiku_estimate : Claude 추정 텍스트 (3순위)
+ * 참고 가격 포맷 (우루과이 UYU 중심)
+ *   - result.price_uyu          : 우루과이 현지 가격
+ *   - result.pbs_haiku_estimate : 보조 추정 텍스트
  */
 function _pbsLineFromApi(result) {
   // 1순위: 우루과이 UYU 가격
@@ -1180,13 +1179,7 @@ function _pbsLineFromApi(result) {
   if (!Number.isNaN(sarNum)) {
     return `참고 UYU ${sarNum.toFixed(2)}`;
   }
-  // 2순위: 레거시 AUD PBS (있으면 표기만)
-  const aud    = result.pbs_dpmq_aud;
-  const audNum = aud != null && aud !== '' ? Number(aud) : NaN;
-  if (!Number.isNaN(audNum)) {
-    return `참고 AUD ${audNum.toFixed(2)} (호주 PBS 레거시)`;
-  }
-  // 3순위: Claude 추정 텍스트
+  // 2순위: 보조 추정 텍스트
   const haiku = String(result.pbs_haiku_estimate || '').trim();
   if (haiku) return haiku;
   return '참고 가격 정보 없음';
@@ -1216,7 +1209,7 @@ async function loadNews() {
   listEl.innerHTML = '<div class="irow" style="color:var(--muted);font-size:12px;text-align:center;padding:20px 0;">뉴스 로드 중…</div>';
 
   try {
-    const res  = await fetch('/api/news');
+    const res  = await fetch('/api/uy/news');
     const data = await res.json();
 
     if (!data.ok || !data.items?.length) {
@@ -2658,7 +2651,7 @@ async function loadCompetitorMap(opts) {
 }
 
 /* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-   §SA-P3. 바이어 발굴 파이프라인 (Singapore 방식 래퍼)
+   §UY-P3. 바이어 발굴 파이프라인
    POST /api/buyers/run → poll /api/buyers/status → GET /api/buyers/result
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */
 
@@ -2700,8 +2693,8 @@ async function runP3Pipeline() {
   const icon    = document.getElementById('p3-run-icon');
   const errEl   = document.getElementById('p3-error-msg');
   const product = document.getElementById('product-select')?.value || 'sereterol-activair';
-  const targetCountry = 'Singapore';
-  const targetRegion  = 'Asia';
+  const targetCountry = 'Uruguay';
+  const targetRegion  = 'South America';
 
   if (btn) btn.disabled = true;
   if (icon) icon.textContent = '…';

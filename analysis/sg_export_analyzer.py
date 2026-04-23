@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 try:
     from dotenv import load_dotenv
-    load_dotenv(ROOT / ".env", override=True)
+    load_dotenv(ROOT / ".env", override=False)
 except ImportError:
     pass
 
@@ -229,9 +229,9 @@ def _load_product_meta() -> list[dict[str, Any]]:
 
     Supabase 미연결 또는 데이터 없을 시 빈 리스트 반환.
     """
-    from utils.db import get_client
-    sb = get_client()
     try:
+        from utils.db import get_client
+        sb = get_client()
         rows = (
             sb.table("products")
             .select("product_id,trade_name,active_ingredient,inn_name,strength,"
@@ -1253,7 +1253,10 @@ async def analyze_all(
         품목별 분석 결과 리스트
     """
     from utils.db import fetch_kup_products
-    kup_rows = fetch_kup_products("SG")
+    try:
+        kup_rows = fetch_kup_products("SG")
+    except Exception:
+        kup_rows = []
     db_rows = {r["product_id"]: r for r in kup_rows}
 
     tasks = [

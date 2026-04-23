@@ -14,6 +14,20 @@ from __future__ import annotations
 import os
 from typing import Any
 
+
+def _env_float(key: str, default: float) -> float:
+    raw = os.environ.get(key)
+    if raw is None:
+        return default
+    text = str(raw).split("#", 1)[0].strip()
+    if not text:
+        return default
+    try:
+        return float(text)
+    except ValueError:
+        return default
+
+
 UY_MACRO: dict[str, Any] = {
     "country": "UY",
     "country_name": "우루과이",
@@ -23,8 +37,8 @@ UY_MACRO: dict[str, Any] = {
     "pharma_market_usd_m": 850,
     "real_growth_pct": 3.2,
     "healthcare_pct_gdp": 9.4,
-    "vat_pharma_pct": float(os.environ.get("UY_VAT_PHARMA_PCT", "10.0")),
-    "copayment_ceiling_uyu": float(os.environ.get("UY_COPAYMENT_CEILING_UYU", "880.0")),
+    "vat_pharma_pct": _env_float("UY_VAT_PHARMA_PCT", 10.0),
+    "copayment_ceiling_uyu": _env_float("UY_COPAYMENT_CEILING_UYU", 880.0),
     "pharmacy_margin_pct": 25.0,
     "distributor_margin_pct": 15.0,
     "import_duty_pct": 0.0,
@@ -42,8 +56,6 @@ UY_MACRO: dict[str, Any] = {
 def get_uy_macro() -> dict[str, Any]:
     """우루과이 거시지표 반환. 환경변수로 VAT·코페이먼트 동적 갱신."""
     data = dict(UY_MACRO)
-    data["vat_pharma_pct"] = float(os.environ.get("UY_VAT_PHARMA_PCT", "10.0"))
-    data["copayment_ceiling_uyu"] = float(
-        os.environ.get("UY_COPAYMENT_CEILING_UYU", "880.0")
-    )
+    data["vat_pharma_pct"] = _env_float("UY_VAT_PHARMA_PCT", 10.0)
+    data["copayment_ceiling_uyu"] = _env_float("UY_COPAYMENT_CEILING_UYU", 880.0)
     return data

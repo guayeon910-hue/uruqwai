@@ -43,6 +43,22 @@ def _check_import(module_name: str) -> str:
         return _warn(f"import {module_name}", str(exc))
 
 
+def _check_supabase_access() -> list[str]:
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    try:
+        from utils.db import fetch_kup_products, resolve_supabase_key
+
+        _key, source = resolve_supabase_key()
+        sg_rows = fetch_kup_products("SG")
+        return [
+            _ok("supabase key source", source),
+            _ok("supabase SG KUP products", str(len(sg_rows))),
+        ]
+    except Exception as exc:  # pragma: no cover
+        return [_warn("supabase data access", str(exc)[:180])]
+
+
 def _check_render_yaml() -> list[str]:
     render_yaml = ROOT / "render.yaml"
     if not render_yaml.is_file():
@@ -95,6 +111,7 @@ def main() -> int:
         _check_import("reportlab"),
     ]
     checks.extend(_check_render_yaml())
+    checks.extend(_check_supabase_access())
     for line in checks:
         print(line)
 
