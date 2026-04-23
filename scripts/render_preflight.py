@@ -43,6 +43,41 @@ def _check_import(module_name: str) -> str:
         return _warn(f"import {module_name}", str(exc))
 
 
+def _check_render_yaml() -> list[str]:
+    render_yaml = ROOT / "render.yaml"
+    if not render_yaml.is_file():
+        return [_warn("render.yaml", "not found")]
+
+    try:
+        import yaml  # type: ignore
+    except Exception as exc:  # pragma: no cover
+        return [_ok("render.yaml", "found"), _warn("render.yaml parse", str(exc))]
+
+    try:
+        data = yaml.safe_load(render_yaml.read_text(encoding="utf-8")) or {}
+    except Exception as exc:  # pragma: no cover
+        return [_ok("render.yaml", "found"), _warn("render.yaml parse", str(exc))]
+
+    services = data.get("services") or []
+    if not services:
+        return [_ok("render.yaml", "found"), _warn("render services", "empty")]
+
+    service = services[0]
+    auto_trigger = service.get("autoDeployTrigger")
+    return [
+        _ok("render.yaml", "found"),
+        _ok("render region", "singapore")
+        if service.get("region") == "singapore"
+        else _warn("render region", f"expected singapore, got {service.get('region')!r}"),
+        _ok("render healthCheckPath", "/api/health")
+        if service.get("healthCheckPath") == "/api/health"
+        else _warn("render healthCheckPath", f"expected /api/health, got {service.get('healthCheckPath')!r}"),
+        _ok("render autoDeployTrigger", "commit")
+        if auto_trigger == "commit"
+        else _warn("render autoDeployTrigger", f"expected commit, got {auto_trigger!r}"),
+    ]
+
+
 def main() -> int:
     print("== Render Preflight ==")
     print(f"root: {ROOT}")
@@ -59,14 +94,9 @@ def main() -> int:
         _check_import("uvicorn"),
         _check_import("reportlab"),
     ]
+    checks.extend(_check_render_yaml())
     for line in checks:
         print(line)
-
-    render_yaml = ROOT / "render.yaml"
-    if render_yaml.is_file():
-        print(_ok("render.yaml", "found"))
-    else:
-        print(_warn("render.yaml", "not found"))
 
     procfile = ROOT / "Procfile"
     if procfile.is_file():

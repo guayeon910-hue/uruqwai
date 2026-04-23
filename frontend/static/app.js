@@ -115,27 +115,27 @@ function toggleProcess(id) {
 
 async function loadMacro() {
   try {
-    const res  = await fetch('/api/uy/macro');
+    const res  = await fetch('/api/macro');
     const data = await res.json();
     const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
-    set('macro-gdp',        `$${(data.gdp_per_capita_usd || 20045).toLocaleString()}`);
-    set('macro-gdp-src',    data.source?.gdp    || 'IMF WEO 2024');
-    set('macro-pop',        `${data.population_m || 3.6}M명`);
-    set('macro-pop-src',    data.source?.population || 'UN WPP 2024');
-    set('macro-pharma',     `$${data.pharma_market_usd_m || 850}M`);
-    set('macro-pharma-src', data.source?.pharma_market || 'IQVIA 2024');
-    set('macro-growth',     `${data.real_growth_pct || 3.2}%`);
-    set('macro-growth-src', data.source?.growth || 'IMF 2024');
+    set('macro-gdp',        '$88,447');
+    set('macro-gdp-src',    'IMF');
+    set('macro-pop',        '5,917,600명');
+    set('macro-pop-src',    'Singstat');
+    set('macro-pharma',     '$4.8B');
+    set('macro-pharma-src', 'IQVIA');
+    set('macro-growth',     '~85%');
+    set('macro-growth-src', 'HSA');
   } catch (_) {
     const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
-    set('macro-gdp',        '$20,045');
-    set('macro-gdp-src',    'IMF WEO 2024');
-    set('macro-pop',        '3.6M명');
-    set('macro-pop-src',    'UN WPP 2024');
-    set('macro-pharma',     '$850M');
-    set('macro-pharma-src', 'IQVIA 2024');
-    set('macro-growth',     '3.2%');
-    set('macro-growth-src', 'IMF 2024');
+    set('macro-gdp',        '$88,447');
+    set('macro-gdp-src',    'IMF');
+    set('macro-pop',        '5,917,600명');
+    set('macro-pop-src',    'Singstat');
+    set('macro-pharma',     '$4.8B');
+    set('macro-pharma-src', 'IQVIA');
+    set('macro-growth',     '~85%');
+    set('macro-growth-src', 'HSA');
   }
 }
 
@@ -191,9 +191,9 @@ let _saMap = null;
 function _initPreviewPage() {
   if (_saMap) { _saMap.invalidateSize(); return; }
   if (typeof L === 'undefined') return;
-  const el = document.getElementById('uy-map');
+  const el = document.getElementById('sg-map');
   if (!el) return;
-  _saMap = L.map('uy-map', { zoomControl: true }).setView([-32.5228, -55.7658], 6);
+  _saMap = L.map('sg-map', { zoomControl: true }).setView([1.3521, 103.8198], 11);
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
     attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> | © <a href="https://leafletjs.com">Leaflet</a>',
   }).addTo(_saMap);
@@ -203,9 +203,9 @@ function _initPreviewPage() {
     iconSize: [13, 13],
     iconAnchor: [6, 6],
   });
-  L.marker([-34.9011, -56.1645], { icon })
+  L.marker([1.29027, 103.851959], { icon })
     .addTo(_saMap)
-    .bindPopup('<b>몬테비데오 · Montevideo</b><br>수도')
+    .bindPopup('<b>Singapore</b><br>싱가포르')
     .openPopup();
 }
 
@@ -221,14 +221,14 @@ async function loadExchange() {
     const res  = await fetch('/api/exchange');
     const data = await res.json();
 
-    // 메인 숫자 (KRW/UYU)
+    // 메인 숫자 (KRW/SGD)
     const rateEl = document.getElementById('exchange-main-rate');
     if (rateEl) {
-      const fmt = data.uyu_krw ? data.uyu_krw.toLocaleString('ko-KR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—';
+      const fmt = data.sgd_krw ? data.sgd_krw.toLocaleString('ko-KR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—';
       rateEl.innerHTML = `${fmt}<span style="font-size:14px;margin-left:4px;color:var(--muted);font-weight:700;">원</span>`;
     }
 
-    // 서브 그리드 (USD/KRW, UYU/USD)
+    // 서브 그리드 (USD/KRW, SGD/USD)
     const subEl = document.getElementById('exchange-sub');
     if (subEl) {
       const fmtUsd = data.usd_krw ? data.usd_krw.toLocaleString('ko-KR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—';
@@ -238,8 +238,8 @@ async function loadExchange() {
           <div style="font-size:15px;font-weight:900;color:var(--navy);">${fmtUsd}원</div>
         </div>
         <div class="irow" style="margin:0">
-          <div style="font-size:10.5px;color:var(--muted);margin-bottom:3px;">UYU / USD</div>
-          <div style="font-size:15px;font-weight:900;color:var(--navy);">${data.uyu_usd ? data.uyu_usd.toFixed(4) : '—'}</div>
+          <div style="font-size:10.5px;color:var(--muted);margin-bottom:3px;">SGD / USD</div>
+          <div style="font-size:15px;font-weight:900;color:var(--navy);">${data.sgd_usd ? data.sgd_usd.toFixed(4) : '—'}</div>
         </div>
       `;
     }
@@ -248,13 +248,7 @@ async function loadExchange() {
     const srcEl = document.getElementById('exchange-source');
     if (srcEl) {
       const now = new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
-      const srcLabel = ({
-        http_ecb:     'ECB(경유) · SAR/USD 페그',
-        yfinance:    'Yahoo Finance',
-        cache:       '실시간 시세 · 캐시',
-        cache_stale: '실시간 시세 · 이전 캐시',
-        fallback:    '폴백값 (API 실패)',
-      })[data.source] || (data.ok ? '실시간' : '폴백값');
+      const srcLabel = String(data.source || (data.ok ? '실시간' : '폴백값'));
       srcEl.textContent = `${srcLabel} · ${now}`;
     }
   } catch (e) {
@@ -1222,7 +1216,7 @@ async function loadNews() {
   listEl.innerHTML = '<div class="irow" style="color:var(--muted);font-size:12px;text-align:center;padding:20px 0;">뉴스 로드 중…</div>';
 
   try {
-    const res  = await fetch('/api/uy/news');
+    const res  = await fetch('/api/news');
     const data = await res.json();
 
     if (!data.ok || !data.items?.length) {
@@ -2706,8 +2700,8 @@ async function runP3Pipeline() {
   const icon    = document.getElementById('p3-run-icon');
   const errEl   = document.getElementById('p3-error-msg');
   const product = document.getElementById('product-select')?.value || 'sereterol-activair';
-  const targetCountry = 'Uruguay';
-  const targetRegion  = 'South America';
+  const targetCountry = 'Singapore';
+  const targetRegion  = 'Asia';
 
   if (btn) btn.disabled = true;
   if (icon) icon.textContent = '…';
@@ -2785,8 +2779,8 @@ async function _pollP3() {
         _addReportEntry({ trade_name: '바이어 발굴', inn: null, verdict: '—' }, _p3PdfName, 'p3');
       }
 
-      // 우루과이 전용: 바이어 발굴 완료 후 추가 연동
-      try { _autoRunUruguayPanels(null); } catch (_) {}
+      // 추가 연동이 있더라도 바이어 발굴 완료 흐름은 유지
+      try { _autoRunSaudiPanels(null); } catch (_) {}
       const btn  = document.getElementById('btn-p3-run');
       const icon = document.getElementById('p3-run-icon');
       if (btn)  btn.disabled = false;
@@ -2983,21 +2977,16 @@ window.addEventListener('hashchange', initTabFromHash);
 
 async function downloadFullPdf() {
   const btn = document.getElementById('btn-full-pdf');
-  const productKey = document.getElementById('product-select')?.value || 'UY_cilostazol_cr_200';
   if (btn) { btn.disabled = true; btn.textContent = '⏳ 생성 중…'; }
   try {
-    const res = await fetch('/api/uy/report/full-pdf', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ product_key: productKey, run_crawl: false }),
-    });
+    const res = await fetch('/api/report/download');
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     const cd = res.headers.get('content-disposition') || '';
     const m = cd.match(/filename=(.+)/);
-    a.download = m ? m[1] : `UY_report_${productKey}.pdf`;
+    a.download = m ? m[1] : 'SG_report_latest.pdf';
     a.href = url;
     document.body.appendChild(a);
     a.click();

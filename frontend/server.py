@@ -48,7 +48,7 @@ async def _lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="UY Analysis Dashboard", version="3.0.0", lifespan=_lifespan)
+app = FastAPI(title="SG Analysis Dashboard", version="3.0.0", lifespan=_lifespan)
 
 import os as _os
 _cors_origins = _os.environ.get("CORS_ORIGINS", "*").split(",")

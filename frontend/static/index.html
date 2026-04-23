@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
-  <title>한국유나이티드제약 해외 영업·마케팅 대시보드 — Uruguay</title>
+  <title>한국유나이티드제약 해외 영업·마케팅 대시보드 — Singapore</title>
   <link rel="stylesheet" href="/static/style.css?v=17"/>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"/>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
@@ -24,8 +24,8 @@
   </nav>
   <div class="topbar-r">
     <div class="pill">
-      <span class="flag-emoji">🇺🇾</span>
-      <span>Uruguay</span>
+      <span class="flag-emoji">🇸🇬</span>
+      <span>Singapore</span>
     </div>
   </div>
 </header>
@@ -39,36 +39,36 @@
       <!-- KPI 카드 4개 -->
       <div class="kpi-grid">
         <div class="kpi-card">
-          <div class="kpi-label">국가 GDP</div>
-          <div class="kpi-value">US$ 1.07 Trillion</div>
-          <div class="kpi-src">출처: IMF (2024)</div>
+          <div class="kpi-label">1인당 GDP</div>
+          <div class="kpi-value">US$ 88,447</div>
+          <div class="kpi-src">IMF</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">인구</div>
-          <div class="kpi-value">36,900,000명</div>
-          <div class="kpi-src">2024 · UN</div>
+          <div class="kpi-value">5,917,600명</div>
+          <div class="kpi-src">Singstat</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">의약품 시장 규모</div>
-          <div class="kpi-value">$11.2B</div>
-          <div class="kpi-src">2024 · IQVIA</div>
+          <div class="kpi-value">$4.8B</div>
+          <div class="kpi-src">IQVIA</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">실질 성장률</div>
-          <div class="kpi-value">5.8%</div>
-          <div class="kpi-src">2024 · IMF</div>
+          <div class="kpi-label">의약품 국가 수입 의존도</div>
+          <div class="kpi-value">~85%</div>
+          <div class="kpi-src">HSA</div>
         </div>
       </div>
 
       <!-- 지도 + 뉴스 2컬럼 -->
       <div class="preview-2col">
         <div class="map-wrap">
-          <span class="kpi-card-title">우루과이 위치</span>
-          <div id="uy-map" class="sg-leaflet-map" style="height:350px;"></div>
+          <span class="kpi-card-title">싱가포르 위치</span>
+          <div id="sg-map" class="sg-leaflet-map" style="height:350px;"></div>
         </div>
         <div class="market-trends-card">
           <div class="trends-header">
-            <span class="kpi-card-title">우루과이 의약품 시장 주요 동향</span>
+            <span class="kpi-card-title">싱가포르 의약품 시장 주요 동향</span>
             <button class="btn-news-refresh" id="btn-news-refresh" onclick="loadNews()">↺ 새로고침</button>
           </div>
           <div id="news-list"></div>
@@ -109,7 +109,7 @@
                     <option value="UY_atmeg_combigel">[개량신약] Atmeg Combigel · atorvastatin+omega-3</option>
                     <option value="UY_gastiin_cr_mosapride">[개량신약] Gastiin CR · mosapride citrate 15mg</option>
                     <option value="UY_omethyl_omega3_2g">[개량신약] Omethyl Cutielet · omega-3 ethyl esters 2g</option>
-                    <option value="014fd4d2-dc66-4fc1-8d4f-59695183387f">[일반제] Sereterol Activair · fluticasone+salmeterol</option>
+                    <option value="014fd4d2-dc66-4fc1-8d4f-59695183387f" selected>[일반제] Sereterol Activair · fluticasone+salmeterol</option>
                     <option value="895f49ae-6ce3-44a3-93bd-bb77e027ba59">[일반제] Gadvoa Inj · gadobutrol 604mg</option>
                   </select>
                   <button class="btn-analyze" id="btn-analyze" onclick="runPipeline()">
@@ -150,7 +150,7 @@
                 </div>
                 <div class="selector-row" style="flex-wrap:wrap;gap:10px;margin-top:10px;">
                   <div class="p2-seg-row" style="margin-bottom:0;flex:1;min-width:180px;">
-                    <button class="p2-seg-btn on" id="p2-ai-seg-public"  type="button" onclick="setP2AiSeg('public')"  title="우루과이 공공입찰(ARCE) 기준. 입찰 사양·물량에 따라 민간 소매가보다 높게 형성될 수 있습니다.">공공 시장 (ARCE)</button>
+                    <button class="p2-seg-btn on" id="p2-ai-seg-public"  type="button" onclick="setP2AiSeg('public')"  title="싱가포르 공공병원·정부 조달 기준입니다.">공공 시장</button>
                     <button class="p2-seg-btn"    id="p2-ai-seg-private" type="button" onclick="setP2AiSeg('private')" title="민간 약국·병원·도매 유통 기준. 에이전트 마진과 소매 마크업이 포함됩니다.">민간 시장</button>
                   </div>
                   <button class="btn-analyze" id="btn-p2-ai-run" type="button" onclick="runP2AiPipeline()">
@@ -158,7 +158,7 @@
                   </button>
                 </div>
                 <div class="public-private-note">
-                  ℹ️ <strong>공공 시장</strong>은 ARCE·정부 입찰 사양 및 물량에 따라 <strong>민간 소매가보다 높게 형성</strong>될 수 있습니다. 시장 유형에 따라 수수료·운임 가정이 다르게 적용됩니다.
+                  ℹ️ <strong>공공 시장</strong>은 싱가포르 공공병원·조달 조건에 따라 <strong>민간 소매가와 다른 가격대</strong>가 형성될 수 있습니다. 시장 유형에 따라 수수료·운임 가정이 다르게 적용됩니다.
                 </div>
                 <div id="p2-ai-seg-desc" class="p2-note" style="margin-top:5px;"></div>
                 <div id="p2-loading-state" class="p1-simple-loading" style="display:none;">
@@ -177,7 +177,7 @@
                     </div>
                     <div class="p2-col-price" id="p2c-price-agg">—</div>
                     <div class="p2-col-currency">USD</div>
-                    <div class="p2-col-sub" id="p2c-sub-agg">— UYU</div>
+                    <div class="p2-col-sub" id="p2c-sub-agg">— SGD</div>
                     <div style="font-size:11px;color:var(--muted);margin-top:6px;text-align:center;">클릭하여 편집</div>
                   </div>
 
@@ -187,7 +187,7 @@
                     </div>
                     <div class="p2-col-price" id="p2c-price-avg">—</div>
                     <div class="p2-col-currency">USD</div>
-                    <div class="p2-col-sub" id="p2c-sub-avg">— UYU</div>
+                    <div class="p2-col-sub" id="p2c-sub-avg">— SGD</div>
                     <div style="font-size:11px;color:var(--muted);margin-top:6px;text-align:center;">클릭하여 편집</div>
                   </div>
 
@@ -197,7 +197,7 @@
                     </div>
                     <div class="p2-col-price" id="p2c-price-cons">—</div>
                     <div class="p2-col-currency">USD</div>
-                    <div class="p2-col-sub" id="p2c-sub-cons">— UYU</div>
+                    <div class="p2-col-sub" id="p2c-sub-cons">— SGD</div>
                     <div style="font-size:11px;color:var(--muted);margin-top:6px;text-align:center;">클릭하여 편집</div>
                   </div>
 
@@ -381,7 +381,7 @@
         <div class="p2-col-input p2-ref-price-box" style="cursor:default;pointer-events:none;">
           <div class="p2-ref-price-main">
             <span id="p2em-ref-sgd">—</span>
-            <span>UYU</span>
+            <span>SGD</span>
           </div>
           <div class="p2-ref-price-convert">
             <span>≈</span>
@@ -406,8 +406,8 @@
           <option value="pct_add">% 가산</option>
           <option value="multiply">× 배수</option>
           <option value="divide">÷ 나누기</option>
-          <option value="abs_add">UYU 가산</option>
-          <option value="abs_deduct">UYU 차감</option>
+          <option value="abs_add">SGD 가산</option>
+          <option value="abs_deduct">SGD 차감</option>
           <option value="usd_add">USD 가산</option>
           <option value="usd_deduct">USD 차감</option>
         </select>
@@ -474,7 +474,7 @@
   </button>
 </div>
 
-<script src="/static/app.js?v=20"></script>
+<script src="/static/app.js?v=21"></script>
 <script>
 function toggleManual() {
   var body  = document.getElementById('manual-body');
