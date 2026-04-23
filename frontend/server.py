@@ -1032,29 +1032,76 @@ async def p2_pipeline_result_ai() -> JSONResponse:
 async def p2_price_analyze_api(request: Request) -> JSONResponse:
     try:
         form = await request.form()
-        product_key = form.get("product_key", "")
-        
-        INN_MAP = {
-            'UY_cilostazol_cr_200':        'Cilostazol CR 200mg SR',
-            'UY_ciloduo_cilosta_rosuva':   'Cilostazol + Rosuvastatin',
-            'UY_rosumeg_combigel':         'Rosuvastatin + Omega-3',
-            'UY_atmeg_combigel':           'Atorvastatin + Omega-3',
-            'UY_gastiin_cr_mosapride':     'Mosapride CR',
-            'UY_omethyl_omega3_2g':        'Omega-3 EE 2g',
-            '014fd4d2-dc66-4fc1-8d4f-59695183387f': 'Fluticasone / Salmeterol',
-            '895f49ae-6ce3-44a3-93bd-bb77e027ba59': 'Gadobutrol 604mg',
-            'bdfc9883-6040-438a-8e7a-df01f1230682': 'Hydroxyurea 500mg',
-            '2504d79b-c2ce-4660-9ea7-5576c8bb755f': 'Rosuvastatin + Omega-3',
-            '859e60f9-8544-43b3-a6a0-f6c7529847eb': 'Atorvastatin + Omega-3',
-            'fcae4399-aa80-4318-ad55-89d6401c10a9': 'Cilostazol + Rosuvastatin',
-            '24738c3b-3a5b-40a9-9e8e-889ec075b453': 'Mosapride CR',
-            'f88b87b8-c0ab-4f6e-ba34-e9330d1d4e18': 'Omega-3 EE 2g',
+        raw_key = form.get("product_key", "")
+        product_key = str(raw_key).strip() if raw_key is not None else ""
+
+        report_blob: dict[str, Any] | None = None
+        rd_raw = form.get("report_data")
+        if rd_raw:
+            try:
+                parsed = json.loads(str(rd_raw))
+                if isinstance(parsed, dict):
+                    report_blob = parsed
+            except json.JSONDecodeError:
+                report_blob = None
+
+        # product_id → 우루과이 크롤·FOB에 쓰는 성분 검색 문자열 (UY·SG·UUID 공통)
+        INN_MAP: dict[str, str] = {
+            "UY_cilostazol_cr_200":        "Cilostazol CR 200mg SR",
+            "UY_ciloduo_cilosta_rosuva":   "Cilostazol + Rosuvastatin",
+            "UY_rosumeg_combigel":         "Rosuvastatin + Omega-3",
+            "UY_atmeg_combigel":           "Atorvastatin + Omega-3",
+            "UY_gastiin_cr_mosapride":     "Mosapride CR",
+            "UY_omethyl_omega3_2g":        "Omega-3 EE 2g",
+            "014fd4d2-dc66-4fc1-8d4f-59695183387f": "Fluticasone / Salmeterol",
+            "895f49ae-6ce3-44a3-93bd-bb77e027ba59": "Gadobutrol 604mg",
+            "bdfc9883-6040-438a-8e7a-df01f1230682": "Hydroxyurea 500mg",
+            "2504d79b-c2ce-4660-9ea7-5576c8bb755f": "Rosuvastatin + Omega-3",
+            "859e60f9-8544-43b3-a6a0-f6c7529847eb": "Atorvastatin + Omega-3",
+            "fcae4399-aa80-4318-ad55-89d6401c10a9": "Cilostazol + Rosuvastatin",
+            "24738c3b-3a5b-40a9-9e8e-889ec075b453": "Mosapride CR",
+            "f88b87b8-c0ab-4f6e-ba34-e9330d1d4e18": "Omega-3 EE 2g",
+            # SG 1공정 품목 → 동일 성분으로 UY 시장 FOB (프론트는 report_data만 보내는 경우가 많음)
+            "SG_sereterol_activair":       "Fluticasone / Salmeterol",
+            "SG_omethyl_omega3_2g":        "Omega-3 EE 2g",
+            "SG_hydrine_hydroxyurea_500":  "Hydroxyurea 500mg",
+            "SG_gadvoa_gadobutrol_604":    "Gadobutrol 604mg",
+            "SG_rosumeg_combigel":         "Rosuvastatin + Omega-3",
+            "SG_atmeg_combigel":           "Atorvastatin + Omega-3",
+            "SG_ciloduo_cilosta_rosuva":   "Cilostazol + Rosuvastatin",
+            "SG_gastiin_cr_mosapride":     "Mosapride CR",
         }
-        inn_name = INN_MAP.get(product_key, product_key)
-        
+
+        resolved_key = product_key
+        if product_key and product_key in INN_MAP:
+            inn_name = INN_MAP[product_key]
+        elif report_blob:
+            pid = str(report_blob.get("product_id") or "").strip()
+            if pid and pid in INN_MAP:
+                inn_name = INN_MAP[pid]
+                resolved_key = pid or resolved_key
+            else:
+                inn_candidate = str(
+                    report_blob.get("inn")
+                    or report_blob.get("ingredient")
+                    or ""
+                ).strip()
+                inn_name = inn_candidate
+                if pid:
+                    resolved_key = pid
+        else:
+            inn_name = INN_MAP.get(product_key, product_key)
+
+        inn_name = str(inn_name).strip()
+        if not inn_name:
+            return JSONResponse({
+                "ok": False,
+                "message": "품목을 알 수 없습니다. 저장된 1공정 보고서를 다시 선택하거나 품목을 지정해 주세요.",
+            })
+
         from analysis.uy_export_analyzer import analyze_uy_market
         result = await analyze_uy_market(inn_names=[inn_name], save_db=True)
-        
+
         fob_res = result.get("fob_results", {}).get(inn_name, [])
         if not fob_res:
             return JSONResponse({"ok": False, "message": f"{inn_name}에 대한 결과를 찾을 수 없습니다."})
@@ -1070,7 +1117,7 @@ async def p2_price_analyze_api(request: Request) -> JSONResponse:
         return JSONResponse({
             "ok": True,
             "scenarios": scenarios,
-            "product": {"product_key": product_key, "inn_name": inn_name},
+            "product": {"product_key": resolved_key or product_key, "inn_name": inn_name},
             "competitor_stats": {
                 "source_price_usd": res_item.get("source_price_usd", 0),
                 "source_label": res_item.get("source_label", "")

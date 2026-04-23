@@ -1481,7 +1481,11 @@ function _p2BuildFormData(state, overrides = null) {
   fd.append('market_type', state.marketType);
   if (state.inputMode === 'ai') {
     if (state.reportId) fd.append('report_id', state.reportId);
-    if (state.reportData) fd.append('report_data', JSON.stringify(state.reportData));
+    if (state.reportData) {
+      fd.append('report_data', JSON.stringify(state.reportData));
+      const pk = state.reportData.product_id || state.reportData.product_key;
+      if (pk) fd.append('product_key', String(pk));
+    }
     if (!state.reportData && state.pdfFile) fd.append('pdf', state.pdfFile);
   } else {
     fd.append('manual_product', state.manualProduct);
