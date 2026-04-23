@@ -2,6 +2,7 @@ httpx[http2]>=0.27
 beautifulsoup4>=4.12
 pyyaml>=6.0
 fastapi>=0.115
+python-multipart>=0.0.9
 uvicorn[standard]>=0.30
 python-dotenv>=1.0
 tenacity>=8.3
