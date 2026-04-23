@@ -20,7 +20,7 @@ try:
 except ImportError:
     pass
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -1028,6 +1028,57 @@ async def p2_pipeline_result_ai() -> JSONResponse:
         "pdf":            _p2_ai_task.get("pdf"),
     })
 
+@app.post("/api/p2/price-analyze")
+async def p2_price_analyze_api(request: Request) -> JSONResponse:
+    try:
+        form = await request.form()
+        product_key = form.get("product_key", "")
+        
+        INN_MAP = {
+            'UY_cilostazol_cr_200':        'Cilostazol CR 200mg SR',
+            'UY_ciloduo_cilosta_rosuva':   'Cilostazol + Rosuvastatin',
+            'UY_rosumeg_combigel':         'Rosuvastatin + Omega-3',
+            'UY_atmeg_combigel':           'Atorvastatin + Omega-3',
+            'UY_gastiin_cr_mosapride':     'Mosapride CR',
+            'UY_omethyl_omega3_2g':        'Omega-3 EE 2g',
+            '014fd4d2-dc66-4fc1-8d4f-59695183387f': 'Fluticasone / Salmeterol',
+            '895f49ae-6ce3-44a3-93bd-bb77e027ba59': 'Gadobutrol 604mg',
+            'bdfc9883-6040-438a-8e7a-df01f1230682': 'Hydroxyurea 500mg',
+            '2504d79b-c2ce-4660-9ea7-5576c8bb755f': 'Rosuvastatin + Omega-3',
+            '859e60f9-8544-43b3-a6a0-f6c7529847eb': 'Atorvastatin + Omega-3',
+            'fcae4399-aa80-4318-ad55-89d6401c10a9': 'Cilostazol + Rosuvastatin',
+            '24738c3b-3a5b-40a9-9e8e-889ec075b453': 'Mosapride CR',
+            'f88b87b8-c0ab-4f6e-ba34-e9330d1d4e18': 'Omega-3 EE 2g',
+        }
+        inn_name = INN_MAP.get(product_key, product_key)
+        
+        from analysis.uy_export_analyzer import analyze_uy_market
+        result = await analyze_uy_market(inn_names=[inn_name], save_db=True)
+        
+        fob_res = result.get("fob_results", {}).get(inn_name, [])
+        if not fob_res:
+            return JSONResponse({"ok": False, "message": f"{inn_name}에 대한 결과를 찾을 수 없습니다."})
+            
+        res_item = fob_res[0]
+        
+        scenarios = {
+            "conservative": {"fob_usd": res_item.get("conservative", {}).get("fob_usd", 0)},
+            "average": {"fob_usd": res_item.get("base", {}).get("fob_usd", 0)},
+            "aggressive": {"fob_usd": res_item.get("optimistic", {}).get("fob_usd", 0)}
+        }
+        
+        return JSONResponse({
+            "ok": True,
+            "scenarios": scenarios,
+            "product": {"product_key": product_key, "inn_name": inn_name},
+            "competitor_stats": {
+                "source_price_usd": res_item.get("source_price_usd", 0),
+                "source_label": res_item.get("source_label", "")
+            }
+        })
+    except Exception as e:
+        return JSONResponse({"ok": False, "message": str(e)})
+
 
 # ── products 조회 ─────────────────────────────────────────────────────────────
 
@@ -1172,62 +1223,22 @@ async def _run_buyer_pipeline(
     try:
         product_label = _PROD_LABELS.get(product_key, product_key)
 
-        # ── Step 1: 1차 수집 (CPHI 크롤링 — 후보 최대 20개) ─────────────
-        _buyer_task.update({"step": "crawl", "step_label": "CPHI 크롤링 중…"})
-        await _log(f"바이어 발굴 시작 — 품목: {product_label} / 타깃: {target_country} ({target_region})")
+        # ── Step 1: AHP 파트너 매칭 ───────────────────────────
+        _buyer_task.update({"step": "match", "step_label": "AHP 파트너 매칭 중…"})
+        await _log(f"바이어 발굴 시작 — 품목: {product_label}")
 
-        from utils.cphi_crawler import crawl as cphi_crawl
-        companies = await cphi_crawl(
-            product_key=product_key,
-            candidate_pool=20,
-            emit=_log,
-        )
-        _buyer_task["crawl_count"] = len(companies)
-        await _log(f"1차 수집 완료 — {len(companies)}개 후보", "success")
+        from analysis.ahp_matcher import score_all_candidates, ahp_results_to_dicts
+        results = score_all_candidates()
+        partners = ahp_results_to_dicts(results)
+        
+        _buyer_task["buyers"] = partners[:10]
+        await _log(f"Top {len(partners[:10])}개 바이어 선정 완료", "success")
 
-        # ── Step 2: 심층조사 (CPHI 전체 텍스트 → Claude Haiku) ───────────
-        _buyer_task.update({"step": "enrich", "step_label": "심층조사 중…"})
-        await _log("심층조사 시작 (CPHI 페이지 텍스트 → Claude Haiku 파싱)")
+        # ── Step 4: PDF 보고서 생성 (우루과이용으로 스킵) ─────────────────────────
+        _buyer_task.update({"step": "report", "step_label": "결과 준비 중…"})
+        await _log("결과 준비 중…")
 
-        from utils.buyer_enricher import enrich_all
-        enriched = await enrich_all(
-            companies,
-            product_label=product_label,
-            target_country=target_country,
-            target_region=target_region,
-            emit=_log,
-        )
-        # 전체 후보 풀 저장 — 기준 변경 시 재선택에 사용
-        _buyer_task["all_candidates"] = enriched
-        await _log(f"심층조사 완료 — {len(enriched)}개", "success")
-
-        # ── Step 3: 상위 10개 선택 ────────────────────────────────────────
-        _buyer_task.update({"step": "rank", "step_label": "Top 10 선정 중…"})
-        await _log("평가 기준 적용 → Top 10 선정")
-
-        from analysis.buyer_scorer import rank_companies
-        ranked = rank_companies(enriched, active_criteria=active_criteria, top_n=10)
-        _buyer_task["buyers"] = ranked
-        await _log(f"Top {len(ranked)}개 바이어 선정 완료", "success")
-
-        # ── Step 4: PDF 보고서 생성 ───────────────────────────────────────
-        _buyer_task.update({"step": "report", "step_label": "PDF 생성 중…"})
-        await _log("바이어 보고서 PDF 생성 중…")
-
-        from datetime import datetime, timezone as _tz_b
-        from analysis.buyer_report_generator import build_buyer_pdf
-        import re as _re_b
-
-        _ts = datetime.now(_tz_b.utc).strftime("%Y%m%d_%H%M%S")
-        _reports_dir = ROOT / "reports"
-        _reports_dir.mkdir(parents=True, exist_ok=True)
-
-        safe = _re_b.sub(r"[^\w가-힣]", "_", product_key)[:30]
-        pdf_name = f"sg_buyers_{safe}_{_ts}.pdf"
-        pdf_path = _reports_dir / pdf_name
-
-        await asyncio.to_thread(build_buyer_pdf, ranked, product_label, pdf_path)
-        _buyer_task["pdf"] = pdf_name
+        _buyer_task["pdf"] = ""
         _buyer_task.update({"status": "done", "step": "done", "step_label": "완료"})
         await _log("바이어 발굴 파이프라인 완료", "success")
 
@@ -1751,6 +1762,36 @@ async def frontend3() -> FileResponse:
     if not path.is_file():
         raise HTTPException(status_code=404, detail="frontend3.html 없음")
     return FileResponse(path)
+
+
+class UyFullPdfBody(BaseModel):
+    product_key: str = "UY_cilostazol_cr_200"
+    run_crawl: bool = False
+
+
+@app.post("/api/uy/report/full-pdf")
+async def uy_full_pdf(body: UyFullPdfBody) -> FileResponse:
+    """선택 제품의 합본 PDF(표지+시장+가격+바이어) 생성 → 다운로드."""
+    crawl_data = None
+    if body.run_crawl:
+        try:
+            from analysis.uy_export_analyzer import analyze_uy_market
+            from reports.uy_report_content import get_product
+            prod = get_product(body.product_key)
+            crawl_data = await analyze_uy_market(
+                inn_names=[prod["search_keyword"]], save_db=False)
+        except Exception:
+            pass
+
+    from reports.uy_pdf_generator import generate_full_report
+    pdf_path = generate_full_report(
+        body.product_key, crawl_data=crawl_data,
+        output_dir=ROOT / "reports")
+
+    return FileResponse(
+        str(pdf_path), media_type="application/pdf",
+        filename=pdf_path.name,
+        headers={"Content-Disposition": f"attachment; filename={pdf_path.name}"})
 
 
 app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")

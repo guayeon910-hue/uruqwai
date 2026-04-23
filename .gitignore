@@ -29,6 +29,27 @@ logs/
 datas/basic_files/*.pdf
 datas/**/*.xlsx
 datas/**/*.csv
+datas/*.csv
+datas/*.pdf
+datas/*.xlsx
+datas/*.XLSX
+datas/local_products.db
+datas/preflight_simulation_report.json
+
+# Cursor / Claude 로컬 설정
+.claude/
+
+# 로컬 스크래치·실험 파일 (저장소 루트만, tests/ 패키지는 유지)
+/final_out.txt
+/rex_out.txt
+/scratch_*.txt
+/scratch_*.py
+/old_app.js
+/old_index.html
+/proxy_server.py
+/test.html
+/test_*.html
+/test_*.py
 
 # OS / IDE
 .DS_Store

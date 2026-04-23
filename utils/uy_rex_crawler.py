@@ -11,15 +11,14 @@ import asyncio
 import re
 from dataclasses import dataclass
 from urllib.parse import quote
+import os
 
-import httpx
 from bs4 import BeautifulSoup  # type: ignore[import]
 
-from utils.backoff_retry import with_retry
 from utils.uy_parser import ParsedDrug, parse_drug_text
 
 BASE_URL = "https://farmaciarex.uy"
-SEARCH_PATH = "/buscar"
+SEARCH_PATH = "/search"
 RATE_LIMIT_DELAY = 1.0
 
 _HEADERS = {
@@ -92,29 +91,38 @@ def _parse_rex_listing(html: str) -> list[RexRaw]:
     return items
 
 
-async def _fetch_html(client: httpx.AsyncClient, url: str) -> str:
-    async def _do() -> str:
-        resp = await client.get(url, headers=_HEADERS, follow_redirects=True)
-        resp.raise_for_status()
-        return resp.text
-
-    return await with_retry(_do)
-
+LIVE = os.environ.get("PLAYWRIGHT_LIVE", "0") == "1"
 
 async def crawl_rex(
     inn_name: str,
     max_pages: int = 3,
 ) -> list[ParsedDrug | None]:
+    from playwright.async_api import async_playwright
+    
     raw_items: list[RexRaw] = []
-    async with httpx.AsyncClient(timeout=20.0) as client:
-        for page in range(1, max_pages + 1):
-            url = f"{BASE_URL}{SEARCH_PATH}?q={quote(inn_name)}&page={page}"
-            html = await _fetch_html(client, url)
+    
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch(headless=not LIVE)
+        context = await browser.new_context(extra_http_headers=_HEADERS)
+        page = await context.new_page()
+        
+        for page_num in range(1, max_pages + 1):
+            url = f"{BASE_URL}{SEARCH_PATH}?q={quote(inn_name)}&page={page_num}"
+            
+            try:
+                await page.goto(url, wait_until="domcontentloaded", timeout=30_000)
+                await page.wait_for_timeout(2000)
+                html = await page.content()
+            except Exception as e:
+                break
+                
             page_items = _parse_rex_listing(html)
             if not page_items:
                 break
             raw_items.extend(page_items)
             await asyncio.sleep(RATE_LIMIT_DELAY)
+            
+        await browser.close()
 
     parsed: list[ParsedDrug | None] = []
     for raw in raw_items:

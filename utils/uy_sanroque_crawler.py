@@ -11,11 +11,10 @@ import asyncio
 import re
 from dataclasses import dataclass
 from urllib.parse import quote
+import os
 
-import httpx
 from bs4 import BeautifulSoup  # type: ignore[import]
 
-from utils.backoff_retry import with_retry
 from utils.uy_parser import ParsedDrug, parse_drug_text
 
 BASE_URL = "https://sanroque.com.uy"
@@ -24,7 +23,7 @@ RATE_LIMIT_DELAY = 2.0
 CATEGORY_ENDPOINTS: dict[str, str] = {
     "cardiovascular": f"{BASE_URL}/medicamentos/cardiovascular",
     "medicamentos": f"{BASE_URL}/medicamentos",
-    "search": f"{BASE_URL}/buscar",
+    "search": f"{BASE_URL}/catalogo",
 }
 
 _HEADERS = {
@@ -110,41 +109,53 @@ def _filter_by_inn(items: list[SanRoqueRaw], inn_name: str) -> list[SanRoqueRaw]
     return [i for i in items if keyword in i.product_name.lower() or keyword in i.raw_text.lower()]
 
 
-async def _fetch_html(client: httpx.AsyncClient, url: str) -> str:
-    async def _do() -> str:
-        resp = await client.get(url, headers=_HEADERS, follow_redirects=True)
-        resp.raise_for_status()
-        return resp.text
-
-    return await with_retry(_do)
-
+LIVE = os.environ.get("PLAYWRIGHT_LIVE", "0") == "1"
 
 async def crawl_sanroque(
     inn_name: str,
     use_search: bool = True,
     max_category_pages: int = 2,
 ) -> list[ParsedDrug | None]:
+    from playwright.async_api import async_playwright
+    
     raw_items: list[SanRoqueRaw] = []
 
-    async with httpx.AsyncClient(timeout=25.0) as client:
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch(headless=not LIVE)
+        context = await browser.new_context(extra_http_headers=_HEADERS)
+        page = await context.new_page()
+        
         if use_search:
             search_url = f"{CATEGORY_ENDPOINTS['search']}?q={quote(inn_name)}"
-            html = await _fetch_html(client, search_url)
-            raw_items.extend(_parse_sanroque_listing(html, "search"))
+            try:
+                await page.goto(search_url, wait_until="domcontentloaded", timeout=30_000)
+                await page.wait_for_timeout(2000)
+                html = await page.content()
+                raw_items.extend(_parse_sanroque_listing(html, "search"))
+            except Exception as e:
+                pass
             await asyncio.sleep(RATE_LIMIT_DELAY)
 
         if not raw_items:
             for cat_name, cat_url in CATEGORY_ENDPOINTS.items():
                 if cat_name == "search":
                     continue
-                for page in range(1, max_category_pages + 1):
-                    url = f"{cat_url}?page={page}"
-                    html = await _fetch_html(client, url)
+                for page_num in range(1, max_category_pages + 1):
+                    url = f"{cat_url}?page={page_num}"
+                    try:
+                        await page.goto(url, wait_until="domcontentloaded", timeout=30_000)
+                        await page.wait_for_timeout(2000)
+                        html = await page.content()
+                    except Exception as e:
+                        break
+                        
                     page_items = _parse_sanroque_listing(html, cat_name)
                     if not page_items:
                         break
                     raw_items.extend(page_items)
                     await asyncio.sleep(RATE_LIMIT_DELAY)
+                    
+        await browser.close()
 
     filtered = _filter_by_inn(raw_items, inn_name)
     if not filtered:

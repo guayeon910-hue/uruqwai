@@ -136,61 +136,52 @@ def _parse_playwright_html(html: str) -> list[FarmashopRaw]:
     return items
 
 
-async def _fetch_with_playwright(url: str) -> str:
-    from playwright.async_api import async_playwright  # type: ignore[import]
-
-    async with async_playwright() as pw:
-        browser = await pw.chromium.launch(headless=not LIVE)
-        page = await browser.new_page(extra_http_headers=_HEADERS)
-        await page.goto(url, wait_until="networkidle", timeout=30_000)
-        await page.wait_for_timeout(2000)
-
-        for _ in range(3):
-            await page.evaluate("window.scrollBy(0, 800)")
-            await page.wait_for_timeout(500)
-
-        html = await page.content()
-        await browser.close()
-        return html
-
-
-async def _fetch_html_safe(url: str) -> str:
-    if not LIVE:
-        try:
-            import httpx
-
-            async with httpx.AsyncClient(timeout=20.0) as client:
-                resp = await client.get(url, headers=_HEADERS, follow_redirects=True)
-                resp.raise_for_status()
-                return resp.text
-        except Exception:
-            pass
-
-    return await _fetch_with_playwright(url)
+async def _fetch_with_page(page, url: str) -> str:
+    await page.goto(url, wait_until="networkidle", timeout=30_000)
+    await page.wait_for_timeout(2000)
+    for _ in range(3):
+        await page.evaluate("window.scrollBy(0, 800)")
+        await page.wait_for_timeout(500)
+    return await page.content()
 
 
 async def crawl_farmashop(
     inn_name: str,
     max_pages: int = 3,
 ) -> list[ParsedDrug | None]:
+    from playwright.async_api import async_playwright
+    
     raw_items: list[FarmashopRaw] = []
 
-    for page in range(1, max_pages + 1):
-        url = f"{SEARCH_URL}?q={quote(inn_name)}&page={page}"
-        html = await _fetch_html_safe(url)
-        page_items = _parse_playwright_html(html)
-        if not page_items:
-            break
-        raw_items.extend(page_items)
-        await asyncio.sleep(RATE_LIMIT_DELAY)
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch(headless=not LIVE)
+        context = await browser.new_context(extra_http_headers=_HEADERS)
+        page = await context.new_page()
 
-    if not raw_items:
-        html = await _fetch_html_safe(CARDIO_CATEGORY_URL)
-        cat_items = _parse_playwright_html(html)
-        keyword = inn_name.lower()
-        raw_items = [
-            i for i in cat_items if keyword in i.product_name.lower()
-        ]
+        for page_num in range(1, max_pages + 1):
+            url = f"{SEARCH_URL}?q={quote(inn_name)}&page={page_num}"
+            try:
+                html = await _fetch_with_page(page, url)
+            except Exception as e:
+                break
+            page_items = _parse_playwright_html(html)
+            if not page_items:
+                break
+            raw_items.extend(page_items)
+            await asyncio.sleep(RATE_LIMIT_DELAY)
+
+        if not raw_items:
+            try:
+                html = await _fetch_with_page(page, CARDIO_CATEGORY_URL)
+                cat_items = _parse_playwright_html(html)
+                keyword = inn_name.lower()
+                raw_items = [
+                    i for i in cat_items if keyword in i.product_name.lower()
+                ]
+            except Exception:
+                pass
+                
+        await browser.close()
 
     parsed: list[ParsedDrug | None] = []
     for raw in raw_items:
